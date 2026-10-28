@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "three-layer-agent-workflow"
+version = "0.1.0"
+description = "Bilingual architecture template and local reference for durable three-layer agent work"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["jsonschema>=4.18"]
+
+[project.scripts]
+agent-workflow = "agent_workflow.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

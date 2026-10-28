@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "event_id": "local:event-001",
+  "source_id": "local:demo",
+  "actor_id": "human:demo",
+  "origin": "human",
+  "kind": "task.requested",
+  "occurred_at": "2026-01-01T09:00:00+00:00",
+  "conversation_id": "local:demo-thread",
+  "reply_to": null,
+  "task_id": "TASK-DEMO",
+  "content": {
+    "text": "Compare the fictional products."
+  }
+}

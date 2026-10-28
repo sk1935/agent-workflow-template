@@ -1,0 +1,81 @@
+# Task lifecycle and control
+
+[简体中文](../zh-CN/task-lifecycle.md)
+
+## Normal work
+
+1. Receive an authenticated event with stable source identity, time, conversation,
+   reply relation, and input references. Deduplicate before creating work.
+2. The manager resolves the task and assigns one owner. Ambiguous short replies
+   retain their original question; task association is never guessed from proximity alone.
+3. The owner records requirements with sources and a delivery plan. Check required
+   inputs. Wait only on dependencies that matter; preserve independent progress.
+4. Submit an execution request and return promptly. A durable runner claims work,
+   obtains required resources, and binds execution to a requirements revision.
+5. The worker saves actual output and a continuation note. Completion describes
+   the run. The owner reads the files and decides acceptance or consolidated rework.
+6. Approval binds task, run, requirements revision, output digest, and destination.
+   Apply the human's delivery policy, send the approved content, then reconcile
+   receiving evidence. Keep an unresolved attempt distinct from a failed attempt.
+7. New feedback continues under the existing owner and preserves earlier versions.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ready
+    ready --> running: claim queued run
+    running --> review: save output
+    review --> ready: revise requirements
+    review --> running: claim rework
+    review --> approved: owner approval
+    approved --> delivered: matching receiver evidence
+    delivered --> ready: new feedback
+    ready --> waiting_input
+    waiting_input --> ready: owner verifies input
+    ready --> paused
+    paused --> ready
+    ready --> cancelled
+```
+
+The diagram shows the main task path. Runs, approvals, and sends have independent
+statuses; they must not all be compressed into one task status.
+
+## Changes and control
+
+Requirements are active, locked, or replaced. Replacement is explicit and keeps
+the old text and source. Unlock a protected item deliberately before replacing it.
+A new requirement increments the revision, cancels queued stale work, and supersedes
+old approval. Running work keeps its original snapshot; the owner sees new input
+and decides whether to redirect, stop, or finish the bounded step. The local
+reference records the new revision but does not send live guidance to a worker.
+
+The reference supports wait/pause/cancel between runs. A live worker must first
+stop through its execution adapter. Use `confirm_run_stopped` after a verified stop,
+or `recover_expired` for an expired run with the same stop evidence. Neither
+method kills remote work.
+Cancellation preserves history and files. Resume is a deliberate owner action.
+
+## Wake-up and human interaction contract
+
+| Trigger | Recipient and action |
+|---|---|
+| New external message | Manager associates the task and answers/routes |
+| Input arrived | Original owner reads it and decides readiness |
+| Run ended or became unresponsive | Owner receives files and actual execution facts |
+| Human answered a question | Restore the originating task/question/version and wake its owner |
+| Follow-up time reached | Manager checks for new replies before deciding to contact someone |
+| Receiver evidence arrived | Reconcile that delivery identity; do not complete a newer revision |
+
+Persistent questions should include `question_id`, `task_id`, originating run and
+requirements revision, the exact choice needed, and open/resolved/superseded state.
+An answer to an obsolete question does not authorize new work. This UI/scheduler
+contract is documented here; it is not implemented by the local demo.
+
+## Time and budget
+
+Use offset-bearing ISO timestamps and a configured display timezone. Distinguish
+delivery deadline, latest useful input time, follow-up time, execution timeout,
+and resource lease expiry. A date-only deadline needs an explicit local convention.
+Priority and exclusive resources belong in scheduling; text or file work can run
+in parallel when independent. Respect human-authorized run/spend/time limits.
+The reference enforces submitted-run count only. Deadline, cost, reminder, and
+priority policies require a scheduler adapter.

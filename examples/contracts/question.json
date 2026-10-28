@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "question_id": "question:demo-001",
+  "task_id": "TASK-DEMO",
+  "requirements_revision": 1,
+  "originating_run_id": null,
+  "state": "open",
+  "question": "Should the comparison prioritize lower weight or longer battery life?",
+  "options": [
+    "Lower weight",
+    "Longer battery life"
+  ],
+  "created_at": "2026-01-01T09:02:00+00:00",
+  "answer_event_id": null
+}

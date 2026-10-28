@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "sample_origin": "fictional",
+  "cases": [
+    {
+      "id": "queued-progress",
+      "audience": "operator",
+      "facts": [
+        "The execution request is queued.",
+        "No worker has started."
+      ],
+      "question": {
+        "en": "Has it started?",
+        "zh-CN": "开始了吗"
+      },
+      "reply": {
+        "en": "It is arranged and has not started yet.",
+        "zh-CN": "已经安排了 还没开始"
+      },
+      "review": {
+        "en": "Answers the question without claiming execution.",
+        "zh-CN": "直接回答，不把安排说成已经开始。"
+      }
+    },
+    {
+      "id": "uncertain-send",
+      "audience": "operator",
+      "facts": [
+        "Send was clicked.",
+        "Receiver evidence has not arrived."
+      ],
+      "question": {
+        "en": "Was it delivered?",
+        "zh-CN": "发到了吗"
+      },
+      "reply": {
+        "en": "Send was clicked. I have not confirmed it arrived yet.",
+        "zh-CN": "已经点了发送 还没核到是否送达"
+      },
+      "review": {
+        "en": "Keeps uncertainty visible and does not suggest a blind retry.",
+        "zh-CN": "保留不确定性，不据此重复发送。"
+      }
+    },
+    {
+      "id": "missing-input",
+      "audience": "external",
+      "facts": [
+        "The requested original dataset is missing."
+      ],
+      "question": {
+        "en": "What do you need from me?",
+        "zh-CN": "还需要我给什么"
+      },
+      "reply": {
+        "en": "Please send the original dataset.",
+        "zh-CN": "把原始数据发我一下"
+      },
+      "review": {
+        "en": "Names one concrete action.",
+        "zh-CN": "只给一个明确动作。"
+      }
+    },
+    {
+      "id": "file-location",
+      "audience": "operator",
+      "facts": [
+        "The approved file is comparison-v2.md.",
+        "It is attached to this message."
+      ],
+      "question": {
+        "en": "Which file should I use?",
+        "zh-CN": "用哪份"
+      },
+      "reply": {
+        "en": "Use the attached comparison-v2.md.",
+        "zh-CN": "用这条附的 comparison-v2.md"
+      },
+      "review": {
+        "en": "Identifies the exact file without unrelated history.",
+        "zh-CN": "指出具体文件，不附无关历史。"
+      }
+    },
+    {
+      "id": "operation-steps",
+      "audience": "external",
+      "facts": [
+        "The demo is a local HTML file inside a zip archive.",
+        "It needs no server."
+      ],
+      "question": {
+        "en": "How do I open it?",
+        "zh-CN": "怎么打开"
+      },
+      "reply": {
+        "en": "Extract the zip, then open index.html in your browser.",
+        "zh-CN": "先解压 再用浏览器打开里面的 index.html"
+      },
+      "review": {
+        "en": "Gives enough detail to perform the action.",
+        "zh-CN": "按操作需要给够步骤。"
+      }
+    },
+    {
+      "id": "silent-background",
+      "audience": "operator",
+      "facts": [
+        "A transient read failed once.",
+        "The retry succeeded.",
+        "No user action or delivery time changed."
+      ],
+      "question": null,
+      "reply": {
+        "en": null,
+        "zh-CN": null
+      },
+      "review": {
+        "en": "Keep the recovery in the run record; there is no new user-facing result.",
+        "zh-CN": "恢复过程留在记录中，这里没有需要主动说的新结果。"
+      }
+    }
+  ]
+}

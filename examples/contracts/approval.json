@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "approval_id": "approval:demo-final",
+  "task_id": "TASK-DEMO",
+  "run_id": "run:demo-revision",
+  "requirements_revision": 2,
+  "artifacts": [
+    {
+      "artifact_id": "artifact:demo-final",
+      "path": "workspace/TASK-DEMO/outputs/revision/comparison.md",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "destination": "local:demo-inbox",
+  "approved_by": "owner:comparison",
+  "approved_at": "2026-01-01T09:05:00+00:00"
+}

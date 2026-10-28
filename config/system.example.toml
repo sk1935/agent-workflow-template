@@ -1,0 +1,35 @@
+# Integration design example; not loaded by the reference CLI.
+# 接入设计样例；参考 CLI 不读取本文件。启用配置需由实际适配器实现并验证。
+schema_version = 1
+locale = "en"
+timezone = "Asia/Shanghai"
+
+[roles.manager]
+runtime = "local-reference"
+manual = "agents/en/manager.md"
+
+[roles.task_owner]
+runtime = "local-reference"
+manual = "agents/en/task-owner.md"
+
+[roles.worker]
+runtime = "local-reference"
+manual = "agents/en/worker.md"
+
+[execution]
+max_runs_per_task = 4
+lease_seconds = 300
+exclusive_resources = ["desktop:primary", "phone:primary"]
+# Real schedulers must enforce priority, deadlines, and these resource identities.
+# 真实调度器还需执行优先级、交期及上述资源身份规则。
+
+[communication]
+ordinary_replies = "manager_authorized"
+delivery = "owner_approved_then_human_authorized"
+approval_scope = "task+run+requirements_revision+sha256+destination"
+
+[integrations]
+channel = "local-reference"
+device = "none"
+# Provider/account IDs are logical references; secrets live outside tracked files.
+# 模型和账号仅登记逻辑标识，真实凭据保存在 Git 外。

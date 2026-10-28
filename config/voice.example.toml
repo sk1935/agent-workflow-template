@@ -1,0 +1,25 @@
+# A communication profile for a future adapter; not read by the local demo.
+# 供实际适配器加载的表达偏好样例，本地演示不读取本文件。
+schema_version = 1
+locale = "en"
+address = "you"
+tone = "plain, calm, specific"
+detail = "as much as the current question needs"
+answer_current_question_first = true
+explain_uncertainty = true
+publish_execution_logs = false
+
+[audiences.operator]
+focus = "result, next action, decisions needed"
+
+[audiences.external]
+focus = "the question being answered and enough context to act"
+
+[audiences.internal]
+focus = "exact scope, evidence, versions, paths, and unresolved issues"
+
+[examples]
+source = "examples/communication/cases.json"
+human_samples = "workspace/private-voice-samples.json"
+# Keep human-written samples separate from AI drafts and AI-sent messages.
+# 人亲自写的话与 AI 草稿、AI 代发内容分开，不互相混作人的样例。

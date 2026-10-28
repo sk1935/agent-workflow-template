@@ -1,0 +1,62 @@
+# Operations and recovery
+
+[简体中文](../zh-CN/operations.md)
+
+## Inspect before acting
+
+Run `agent-workflow show TASK-DEMO --root .` to inspect the task, ordered events,
+requirements, runs, outputs, approvals, and deliveries. Worker lease tokens are
+omitted. Inspect actual files before claiming work is complete. Use the approved
+file identity instead of the newest filename or most recent process.
+
+| Observation | Next action |
+|---|---|
+| Queued request | Runner may claim it if task revision and resources still match |
+| Running with live lease | Continue or heartbeat; a second run cannot claim the task |
+| Expired lease | Inspect actual worker and saved files; do not assume it stopped |
+| Review | Owner reads output and decides rework or approval |
+| Sending/uncertain | Reconcile receiver evidence; do not blindly resend |
+| Waiting for input | Keep exact gap and source; owner verifies arrival before resume |
+
+## Recovery
+
+The demo closes and reopens its database between execution rounds. For an interrupted
+run, the owner first checks saved work and confirms the old worker stopped. Then
+`recover_expired(..., confirmed_stopped=True, evidence=...)` invalidates that local
+execution and releases its resource. Queue a new request with a new identity.
+The previous worker's token is rejected by the store. External workers must also
+honor authorization at their actual side-effect boundary.
+
+A crash after `begin_send` leaves `sending`; treat it as unresolved. Matching
+destination/content evidence can confirm it. `not_sent` is only for evidence that
+the irreversible send did not happen. The same delivery may then be retried.
+Late confirmation of an old revision records history without completing new work.
+
+## Context and runtime renewal
+
+A runtime adapter should keep a short handoff: current objective, effective
+requirements, actual file paths/versions, completed checks, key decisions and
+sources, unresolved questions, and next action. Record provider/account/session
+and manual/configuration revisions. New sessions read the handoff and actual files.
+Manual changes reach existing sessions through a versioned update, not an assumed
+automatic reload. These runtime mechanisms are specified, not implemented here.
+
+## Backup and upgrades
+
+Back up the state database with SQLite's backup API and copy the workspace while
+writers are stopped. Copying a live SQLite file without its transaction state may
+produce an inconsistent backup. Preserve original identities when restoring.
+Test restoration in another root before resuming real actions.
+
+Storage version 1 is enforced; unknown versions fail visibly. There is no automatic
+migration. Export or migrate a backup explicitly when changing contracts. Version
+role manuals and keep English/Chinese tracks aligned. Retention policies may remove
+old working material only after human policy and unresolved obligations allow it.
+
+## Budgets and observability
+
+The reference enforces a per-task submitted-run limit; cancelled attempts still
+count. Real deployments additionally track authorized spend, elapsed time, active
+resource use, quota query outcomes, and due times. Surface facts to the responsible
+role; ordinary recovery logs do not need to become notifications. Keep credentials
+and private message text out of shared diagnostics.

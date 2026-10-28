@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "request_id": "request:demo-first",
+  "task_id": "TASK-DEMO",
+  "owner_id": "owner:comparison",
+  "requirements_revision": 1,
+  "goal": "Create a product comparison.",
+  "inputs": [
+    "workspace/TASK-DEMO/inputs/products.json"
+  ],
+  "baseline": null,
+  "preserve": [
+    "Keep the input dataset unchanged."
+  ],
+  "expected_outputs": [
+    "comparison.md"
+  ],
+  "acceptance": [
+    "Include price and battery life for all three products."
+  ],
+  "resource_ids": [],
+  "max_seconds": 300
+}

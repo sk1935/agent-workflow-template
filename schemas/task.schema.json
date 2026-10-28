@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/agent-workflow/task.schema.json",
+  "title": "task",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "waiting_input",
+        "running",
+        "review",
+        "approved",
+        "delivered",
+        "paused",
+        "cancelled"
+      ]
+    },
+    "requirements_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "next_action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_event_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "task_id",
+    "owner_id",
+    "objective",
+    "status",
+    "requirements_revision",
+    "next_action",
+    "source_event_ids"
+  ],
+  "additionalProperties": false
+}

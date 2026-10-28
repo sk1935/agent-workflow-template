@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "task_id": "TASK-DEMO",
+  "owner_id": "owner:comparison",
+  "objective": "Compare fictional products",
+  "status": "ready",
+  "requirements_revision": 1,
+  "next_action": "Prepare the first execution request.",
+  "source_event_ids": [
+    "local:event-001"
+  ]
+}

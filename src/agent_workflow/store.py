@@ -1,0 +1,439 @@
+"""Small, transactional reference for task ownership, execution, and delivery.
+
+SQLite holds control state; immutable output files hold work. No external API,
+model, account, messaging application, or device is contacted by this module.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+import uuid
+
+
+class Conflict(RuntimeError):
+    """The requested action conflicts with current facts or authorization."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _id(prefix: str) -> str:
+    return prefix + "-" + uuid.uuid4().hex[:16]
+
+
+class Store:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+        (self.root / "state").mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.root / "state" / "workflow.sqlite3", timeout=30,
+                                  isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, 1):
+            self.db.close()
+            raise Conflict("Unsupported state version; migrate a backup explicitly.")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, objective TEXT NOT NULL,
+                destination TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL,
+                max_runs INTEGER NOT NULL, next_action TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT UNIQUE NOT NULL,
+                task_id TEXT NOT NULL REFERENCES tasks(id), kind TEXT NOT NULL,
+                actor TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS requirements (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+                text TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL,
+                revision INTEGER NOT NULL, request_key TEXT UNIQUE NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS runs (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+                revision INTEGER NOT NULL, status TEXT NOT NULL, resource TEXT NOT NULL,
+                request_key TEXT UNIQUE NOT NULL, worker TEXT, token TEXT,
+                lease_until REAL, handoff TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS one_live_run ON runs(task_id)
+                WHERE status IN ('queued', 'running');
+            CREATE TABLE IF NOT EXISTS resources (
+                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+                lease_until REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS artifacts (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+                run_id TEXT UNIQUE NOT NULL REFERENCES runs(id), path TEXT NOT NULL,
+                sha256 TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS approvals (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+                artifact_id TEXT NOT NULL REFERENCES artifacts(id), revision INTEGER NOT NULL,
+                destination TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS deliveries (
+                id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL REFERENCES approvals(id),
+                status TEXT NOT NULL, authorized_by TEXT NOT NULL, evidence_id TEXT,
+                received_sha256 TEXT, received_destination TEXT
+            );
+            PRAGMA user_version=1;
+        """)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    @contextmanager
+    def _transaction(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def _row(self, table: str, identity: str) -> dict:
+        # table is supplied only by this module, never by an external request.
+        row = self.db.execute(f"SELECT * FROM {table} WHERE id=?", (identity,)).fetchone()
+        if row is None:
+            raise Conflict(f"Unknown {table} identity: {identity}")
+        return dict(row)
+
+    def _owner(self, task_id: str, actor: str) -> dict:
+        task = self._row("tasks", task_id)
+        if task["owner"] != actor:
+            raise Conflict("This decision belongs to the task owner.")
+        return task
+
+    def _event(self, task_id: str, kind: str, actor: str, payload: dict, key=None):
+        self.db.execute("INSERT INTO events(event_key,task_id,kind,actor,payload,created_at) "
+                        "VALUES(?,?,?,?,?,?)", (key or _id("event"), task_id, kind, actor,
+                                              json.dumps(payload, ensure_ascii=False), _now()))
+
+    def _status(self, task_id: str, status: str, next_action: str):
+        self.db.execute("UPDATE tasks SET status=?,next_action=?,updated_at=? WHERE id=?",
+                        (status, next_action, _now(), task_id))
+
+    def create_task(self, task_id: str, *, objective: str, owner: str, destination: str,
+                    event_id: str, max_runs: int = 4) -> dict:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", task_id):
+            raise ValueError("Task IDs use 1–64 letters, digits, underscores, or hyphens.")
+        if not all(str(x).strip() for x in (objective, owner, destination, event_id)) or max_runs < 1:
+            raise ValueError("Objective, owner, destination, event ID, and a positive run limit are required.")
+        with self._transaction():
+            event = self.db.execute("SELECT task_id FROM events WHERE event_key=?",
+                                    ("intake:" + event_id,)).fetchone()
+            if event:
+                existing = self._row("tasks", event[0])
+                if any(existing[k] != v for k, v in {"id": task_id, "objective": objective,
+                       "owner": owner, "destination": destination, "max_runs": max_runs}.items()):
+                    raise Conflict("The intake event was already used with different content.")
+                return existing
+            if self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
+                raise Conflict("The task already exists; route new input to its current owner.")
+            self.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
+                            (task_id, owner, objective, destination, "ready", 0, max_runs,
+                             "Owner prepares requirements and an execution request.", _now()))
+            self._event(task_id, "task.created", "manager", {"objective": objective}, "intake:" + event_id)
+        return self.task(task_id)
+
+    def task(self, task_id: str) -> dict:
+        return self._row("tasks", task_id)
+
+    def history(self, task_id: str) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM events WHERE task_id=? ORDER BY seq", (task_id,))
+        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+
+    def snapshot(self, task_id: str) -> dict:
+        result = {"task": self.task(task_id), "events": self.history(task_id)}
+        for table in ("requirements", "runs", "artifacts", "approvals"):
+            result[table] = [{k: row[k] for k in row.keys() if k != "token"}
+                             for row in self.db.execute(f"SELECT * FROM {table} WHERE task_id=? ORDER BY rowid", (task_id,))]
+        result["deliveries"] = [dict(row) for row in self.db.execute(
+            "SELECT d.* FROM deliveries d JOIN approvals a ON a.id=d.approval_id WHERE a.task_id=? ORDER BY d.rowid", (task_id,))]
+        return result
+
+    def add_requirement(self, task_id: str, *, actor: str, text: str, source: str,
+                        request_key: str, replaces: str | None = None, locked: bool = False) -> dict:
+        if not all(str(x).strip() for x in (text, source, request_key)):
+            raise ValueError("A requirement needs text, source, and a stable request key.")
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            if task["status"] == "cancelled":
+                raise Conflict("A cancelled task requires a new task identity.")
+            old = self.db.execute("SELECT * FROM requirements WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                recorded = self.db.execute("SELECT payload FROM events WHERE event_key=?",
+                                           ("requirement:" + request_key,)).fetchone()
+                expected = {"text": text, "source": source, "replaces": replaces, "locked": locked}
+                original = json.loads(recorded[0]) if recorded else {}
+                if old["task_id"] != task_id or any(original.get(k) != v for k, v in expected.items()):
+                    raise Conflict("A requirement key was reused with different content.")
+                return dict(old)
+            if replaces:
+                previous = self._row("requirements", replaces)
+                if previous["task_id"] != task_id or previous["status"] != "active":
+                    raise Conflict("Only an active requirement in this task can be replaced; unlock locked items first.")
+                self.db.execute("UPDATE requirements SET status='replaced' WHERE id=?", (replaces,))
+            revision = task["revision"] + 1
+            req_id = _id("req")
+            self.db.execute("INSERT INTO requirements VALUES(?,?,?,?,?,?,?)",
+                            (req_id, task_id, text, source, "locked" if locked else "active", revision, request_key))
+            self.db.execute("UPDATE tasks SET revision=?,updated_at=? WHERE id=?", (revision, _now(), task_id))
+            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+            if task["status"] not in ("running", "paused", "waiting_input"):
+                self._status(task_id, "ready", "Owner arranges work for the current requirements.")
+            self._event(task_id, "requirement.added", actor,
+                        {"id": req_id, "revision": revision, "text": text, "source": source,
+                         "replaces": replaces, "locked": locked}, "requirement:" + request_key)
+        return self._row("requirements", req_id)
+
+    def unlock_requirement(self, requirement_id: str, *, actor: str):
+        with self._transaction():
+            req = self._row("requirements", requirement_id)
+            self._owner(req["task_id"], actor)
+            if req["status"] != "locked":
+                raise Conflict("The requirement is not locked.")
+            self.db.execute("UPDATE requirements SET status='active' WHERE id=?", (requirement_id,))
+            self._event(req["task_id"], "requirement.unlocked", actor, {"id": requirement_id})
+
+    def queue_run(self, task_id: str, *, actor: str, request_key: str, resource: str = "") -> dict:
+        if not request_key.strip():
+            raise ValueError("A stable execution request key is required.")
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            old = self.db.execute("SELECT * FROM runs WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                if old["task_id"] != task_id or old["resource"] != resource:
+                    raise Conflict("An execution key was reused for another request.")
+                return dict(old)
+            if task["status"] not in ("ready", "review"):
+                raise Conflict("The task is not ready for another run.")
+            live = self.db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('queued','running')", (task_id,)).fetchone()
+            count = self.db.execute("SELECT COUNT(*) FROM runs WHERE task_id=?", (task_id,)).fetchone()[0]
+            if live or count >= task["max_runs"]:
+                raise Conflict("A run is already active or the authorized run limit has been reached.")
+            run_id = _id("run")
+            self.db.execute("INSERT INTO runs(id,task_id,revision,status,resource,request_key) VALUES(?,?,?,?,?,?)",
+                            (run_id, task_id, task["revision"], "queued", resource, request_key))
+            self._event(task_id, "run.queued", actor, {"id": run_id, "revision": task["revision"]})
+        return self._row("runs", run_id)
+
+    def claim_run(self, run_id: str, *, worker: str, lease_seconds: float = 300, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        if not worker.strip() or lease_seconds <= 0:
+            raise ValueError("A worker identity and positive lease duration are required.")
+        with self._transaction():
+            run = self._row("runs", run_id)
+            task = self.task(run["task_id"])
+            if run["status"] != "queued" or task["status"] not in ("ready", "review") or run["revision"] != task["revision"]:
+                raise Conflict("The run is not claimable for the current task state.")
+            if run["resource"]:
+                occupied = self.db.execute("SELECT 1 FROM resources WHERE id=?", (run["resource"],)).fetchone()
+                if occupied:
+                    raise Conflict("The resource is reserved; inspect the prior run before releasing it.")
+                self.db.execute("INSERT INTO resources VALUES(?,?,?)", (run["resource"], run_id, now + lease_seconds))
+            token = uuid.uuid4().hex
+            self.db.execute("UPDATE runs SET status='running',worker=?,token=?,lease_until=? WHERE id=?",
+                            (worker, token, now + lease_seconds, run_id))
+            self._status(run["task_id"], "running", "Worker saves outputs and a continuation note.")
+            self._event(run["task_id"], "run.claimed", worker, {"id": run_id})
+        return self._row("runs", run_id)
+
+    def heartbeat(self, run_id: str, *, token: str, now: float | None = None, lease_seconds: float = 300):
+        now = time.time() if now is None else now
+        if lease_seconds <= 0:
+            raise ValueError("Lease duration must be positive.")
+        with self._transaction():
+            run = self._live_run(run_id, token, now)
+            self.db.execute("UPDATE runs SET lease_until=? WHERE id=?", (now + lease_seconds, run_id))
+            if run["resource"]:
+                self.db.execute("UPDATE resources SET lease_until=? WHERE run_id=?", (now + lease_seconds, run_id))
+
+    def _live_run(self, run_id: str, token: str, now: float) -> dict:
+        run = self._row("runs", run_id)
+        if run["status"] != "running" or not token or run["token"] != token or run["lease_until"] <= now:
+            raise Conflict("The worker does not hold a live execution lease.")
+        if self.task(run["task_id"])["status"] != "running":
+            raise Conflict("The task is no longer authorized to execute.")
+        return run
+
+    def complete_run(self, run_id: str, *, token: str, filename: str, content: str,
+                     handoff: str, now: float | None = None) -> dict:
+        if not filename or filename in (".", "..") or "/" in filename or "\\" in filename:
+            raise ValueError("Use a plain output filename.")
+        if not handoff.strip():
+            raise ValueError("A continuation note is required.")
+        now = time.time() if now is None else now
+        with self._transaction():
+            run = self._live_run(run_id, token, now)
+            folder = self.root / "workspace" / run["task_id"] / "outputs" / run_id
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / filename
+            # Exclusive creation preserves earlier output even after a partial failure.
+            with path.open("xb") as output:
+                output.write(content.encode("utf-8"))
+                output.flush()
+                os.fsync(output.fileno())
+            artifact_id = _id("artifact")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.db.execute("INSERT INTO artifacts VALUES(?,?,?,?,?)",
+                            (artifact_id, run["task_id"], run_id, str(path.relative_to(self.root)), digest))
+            self.db.execute("UPDATE runs SET status='completed',handoff=? WHERE id=?", (handoff, run_id))
+            self.db.execute("DELETE FROM resources WHERE run_id=?", (run_id,))
+            self._status(run["task_id"], "review", "Owner checks the actual output against current requirements.")
+            self._event(run["task_id"], "run.completed", run["worker"], {"run_id": run_id, "artifact_id": artifact_id})
+        return self._row("artifacts", artifact_id)
+
+    def recover_expired(self, run_id: str, *, actor: str, evidence: str,
+                        confirmed_stopped: bool, now: float | None = None):
+        now = time.time() if now is None else now
+        with self._transaction():
+            run = self._row("runs", run_id)
+            self._owner(run["task_id"], actor)
+            if run["status"] != "running" or run["lease_until"] > now:
+                raise Conflict("This run is not expired.")
+            self._record_stopped(run, actor, evidence, confirmed_stopped, "run.recovered")
+
+    def confirm_run_stopped(self, run_id: str, *, actor: str, evidence: str, confirmed_stopped: bool):
+        """Record an externally verified stop; this method does not stop a process."""
+        with self._transaction():
+            run = self._row("runs", run_id)
+            self._owner(run["task_id"], actor)
+            if run["status"] != "running":
+                raise Conflict("This run is not running.")
+            self._record_stopped(run, actor, evidence, confirmed_stopped, "run.stopped")
+
+    def _record_stopped(self, run: dict, actor: str, evidence: str, confirmed_stopped: bool, kind: str):
+        if not confirmed_stopped or not evidence.strip():
+            raise Conflict("Confirm the external worker stopped before releasing an exclusive resource.")
+        self.db.execute("UPDATE runs SET status='interrupted' WHERE id=?", (run["id"],))
+        self.db.execute("DELETE FROM resources WHERE run_id=?", (run["id"],))
+        self._status(run["task_id"], "ready", "Owner reads saved work before deciding the next run.")
+        self._event(run["task_id"], kind, actor, {"id": run["id"], "evidence": evidence})
+
+    def set_control(self, task_id: str, *, actor: str, status: str, reason: str):
+        if status not in ("paused", "waiting_input", "ready", "cancelled") or not reason.strip():
+            raise ValueError("Choose paused, waiting_input, ready, or cancelled and provide a reason.")
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            live = self.db.execute("SELECT 1 FROM runs WHERE task_id=? AND status='running'", (task_id,)).fetchone()
+            if live:
+                raise Conflict("Stop and inspect the external worker before changing task control.")
+            if task["status"] in ("cancelled", "delivered"):
+                raise Conflict("A terminal task requires a new requirement or a new task identity.")
+            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+            self._status(task_id, status, reason)
+            self._event(task_id, "task.control", actor, {"status": status, "reason": reason})
+
+    def _check_artifact(self, artifact: dict):
+        path = (self.root / artifact["path"]).resolve()
+        if not path.is_relative_to(self.root / "workspace") or not path.is_file():
+            raise Conflict("Output is missing or outside the workspace.")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != artifact["sha256"]:
+            raise Conflict("Output content changed after it was recorded.")
+
+    def approve(self, task_id: str, artifact_id: str, *, actor: str) -> dict:
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            artifact = self._row("artifacts", artifact_id)
+            run = self._row("runs", artifact["run_id"])
+            if artifact["task_id"] != task_id or run["revision"] != task["revision"] or task["status"] not in ("review", "approved"):
+                raise Conflict("Approval requires current output from this task and requirements revision.")
+            self._check_artifact(artifact)
+            old = self.db.execute("SELECT * FROM approvals WHERE task_id=? AND artifact_id=? AND status='valid'",
+                                  (task_id, artifact_id)).fetchone()
+            if old:
+                return dict(old)
+            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+            approval_id = _id("approval")
+            self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?)",
+                            (approval_id, task_id, artifact_id, task["revision"], task["destination"], "valid", _now()))
+            self._status(task_id, "approved", "Human authorizes delivery of this exact version.")
+            self._event(task_id, "output.approved", actor, {"id": approval_id, "artifact_id": artifact_id})
+        return self._row("approvals", approval_id)
+
+    def prepare_delivery(self, approval_id: str, *, authorized_by: str) -> dict:
+        if not authorized_by.strip():
+            raise ValueError("An explicit delivery authorization is required.")
+        with self._transaction():
+            approval = self._row("approvals", approval_id)
+            task = self.task(approval["task_id"])
+            if approval["status"] != "valid" or approval["revision"] != task["revision"] or task["status"] != "approved":
+                raise Conflict("Delivery needs a current approval.")
+            self._check_artifact(self._row("artifacts", approval["artifact_id"]))
+            old = self.db.execute("SELECT * FROM deliveries WHERE approval_id=?", (approval_id,)).fetchone()
+            if old:
+                return dict(old)
+            delivery_id = _id("delivery")
+            self.db.execute("INSERT INTO deliveries(id,approval_id,status,authorized_by) VALUES(?,?,?,?)",
+                            (delivery_id, approval_id, "queued", authorized_by))
+            self._event(task["id"], "delivery.queued", authorized_by, {"id": delivery_id})
+        return self._row("deliveries", delivery_id)
+
+    def begin_send(self, delivery_id: str) -> dict:
+        with self._transaction():
+            delivery = self._row("deliveries", delivery_id)
+            approval = self._row("approvals", delivery["approval_id"])
+            task = self.task(approval["task_id"])
+            if delivery["status"] not in ("queued", "not_sent") or approval["status"] != "valid" or task["status"] != "approved":
+                raise Conflict("Do not send an outdated, in-flight, or unconfirmed delivery again.")
+            self._check_artifact(self._row("artifacts", approval["artifact_id"]))
+            # A crash after this commit is an unresolved send, never permission to retry.
+            self.db.execute("UPDATE deliveries SET status='sending' WHERE id=?", (delivery_id,))
+            self._event(task["id"], "delivery.started", "channel", {"id": delivery_id})
+        return self._row("deliveries", delivery_id)
+
+    def record_send_result(self, delivery_id: str, *, outcome: str, evidence_id: str):
+        if outcome not in ("not_sent", "uncertain") or not evidence_id.strip():
+            raise ValueError("Send outcomes are not_sent or uncertain, with evidence.")
+        with self._transaction():
+            delivery = self._row("deliveries", delivery_id)
+            if delivery["status"] != "sending":
+                raise Conflict("No send attempt is awaiting this result.")
+            approval = self._row("approvals", delivery["approval_id"])
+            self.db.execute("UPDATE deliveries SET status=?,evidence_id=? WHERE id=?", (outcome, evidence_id, delivery_id))
+            self._event(approval["task_id"], "delivery.result", "channel", {"id": delivery_id, "outcome": outcome, "evidence_id": evidence_id})
+
+    def record_receipt(self, delivery_id: str, *, sha256: str, destination: str, evidence_id: str) -> dict:
+        if not evidence_id.strip():
+            raise ValueError("Independent receiver evidence is required.")
+        with self._transaction():
+            delivery = self._row("deliveries", delivery_id)
+            approval = self._row("approvals", delivery["approval_id"])
+            artifact = self._row("artifacts", approval["artifact_id"])
+            if (sha256, destination) != (artifact["sha256"], approval["destination"]):
+                raise Conflict("The receipt does not match the approved content and destination.")
+            if delivery["status"] == "confirmed":
+                return delivery
+            if delivery["status"] not in ("sending", "uncertain"):
+                raise Conflict("There is no unresolved send to reconcile.")
+            self.db.execute("UPDATE deliveries SET status='confirmed',evidence_id=?,received_sha256=?,received_destination=? WHERE id=?",
+                            (evidence_id, sha256, destination, delivery_id))
+            task = self.task(approval["task_id"])
+            if approval["status"] == "valid" and approval["revision"] == task["revision"] and task["status"] == "approved":
+                self._status(task["id"], "delivered", "Delivery is confirmed; new feedback returns to the same owner.")
+            self._event(task["id"], "delivery.confirmed", "receiver", {"id": delivery_id, "evidence_id": evidence_id})
+        return self._row("deliveries", delivery_id)

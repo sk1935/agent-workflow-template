@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "delivery_id": "delivery:demo-final",
+  "approval_id": "approval:demo-final",
+  "destination": "local:demo-inbox",
+  "outcome": "confirmed",
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "evidence_id": "local:received-file-001",
+  "observed_at": "2026-01-01T09:06:00+00:00"
+}
