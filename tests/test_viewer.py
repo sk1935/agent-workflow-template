@@ -363,6 +363,6 @@ class ViewerHostAndAssetTests(unittest.TestCase):
 
     def test_packaged_frontend_files_exist(self):
         from agent_workflow import viewer
-        for name in ("index.html", "app.js", "style.css"):
+        for name in ("index.html", "app.js", "style.css", "bloub.js"):
             self.assertTrue((viewer.WEB_ROOT / name).is_file(), name)
 
