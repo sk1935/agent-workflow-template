@@ -28,6 +28,9 @@ agent-workflow serve --root .
 `--port` 修改端口，`--host` 修改绑定地址；本地使用时保留回环地址。
 按 Ctrl-C 停止。若缺少 `state/workflow.sqlite3`，启动失败并提示先跑 `demo`，不会创建空库。
 
+![查看器：执行中的任务，执行者正在思考](../images/viewer/running-light.webp)
+
+
 服务只接受 GET 和 HEAD，每个请求单独打开只读 SQLite 连接。
 它展示事实，不修改状态，不替负责人作决定。
 JSON 接口为 `/api/tasks`、`/api/tasks/<task_id>`、

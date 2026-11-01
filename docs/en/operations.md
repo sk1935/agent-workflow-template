@@ -31,6 +31,9 @@ Open `http://127.0.0.1:8765/`. The default binding is accessible only on this ma
 for local use. Press Ctrl-C to stop. If `state/workflow.sqlite3` is missing, startup
 fails with a reminder to run `demo`; the viewer does not create a database.
 
+![Viewer: a running task, the worker is thinking](../images/viewer/running-light.webp)
+
+
 The service accepts GET and HEAD only. Each request opens its own read-only SQLite
 connection. It displays facts without changing state or making owner decisions.
 JSON endpoints are `/api/tasks`, `/api/tasks/<task_id>`,

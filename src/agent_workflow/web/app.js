@@ -816,7 +816,7 @@ function workCard(runs, artifacts, approvals) {
   const approved = new Set(approvals.filter((a) => a.status === "valid").map((a) => a.artifact_id));
   return card(t().work, runs.length, runs.map((r, i) => {
     const a = byRun[r.id];
-    return h("div", { class: "run" },
+    return h("div", { class: "run-row" },
       h("div", { class: "run-head" }, h("b", {}, t().round(i + 1)), tag(`v${r.revision}`), chip(r.status),
         a && approved.has(a.id) ? chip("approved") : null,
         h("span", { class: "grow mono", title: r.worker || "" }, r.worker || "")),
