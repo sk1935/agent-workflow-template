@@ -30,7 +30,6 @@ agent-workflow serve --root .
 
 ![查看器：执行中的任务，执行者正在思考](../images/viewer/running-light.webp)
 
-
 服务只接受 GET 和 HEAD，每个请求单独打开只读 SQLite 连接。
 它展示事实，不修改状态，不替负责人作决定。
 JSON 接口为 `/api/tasks`、`/api/tasks/<task_id>`、
