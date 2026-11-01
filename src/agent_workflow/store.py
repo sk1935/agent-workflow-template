@@ -89,6 +89,27 @@ class Store:
             PRAGMA user_version=1;
         """)
 
+    @classmethod
+    def open_readonly(cls, root: str | Path) -> Store:
+        """Open existing state without creating a database or changing its schema."""
+        root = Path(root).resolve()
+        path = root / "state" / "workflow.sqlite3"
+        if not path.is_file():
+            raise Conflict(f"State database not found: {path}. Run agent-workflow demo --root {root} first.")
+        store = cls.__new__(cls)
+        store.root = root
+        store.db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30,
+                                   isolation_level=None)
+        try:
+            store.db.row_factory = sqlite3.Row
+            store.db.execute("PRAGMA query_only=ON")
+            if store.db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise Conflict("Unsupported state version; migrate a backup explicitly.")
+        except BaseException:
+            store.db.close()
+            raise
+        return store
+
     def close(self) -> None:
         self.db.close()
 
@@ -155,6 +176,16 @@ class Store:
 
     def task(self, task_id: str) -> dict:
         return self._row("tasks", task_id)
+
+    def list_tasks(self) -> list[dict]:
+        """List tasks by last update, including cancelled runs in their usage."""
+        return [dict(row) for row in self.db.execute("""
+            SELECT t.*,
+                   (SELECT COUNT(*) FROM runs r WHERE r.task_id=t.id) AS runs_used,
+                   (SELECT e.created_at FROM events e WHERE e.task_id=t.id
+                    ORDER BY e.seq DESC LIMIT 1) AS last_event_at
+            FROM tasks t ORDER BY t.updated_at DESC
+        """)]
 
     def history(self, task_id: str) -> list[dict]:
         rows = self.db.execute("SELECT * FROM events WHERE task_id=? ORDER BY seq", (task_id,))

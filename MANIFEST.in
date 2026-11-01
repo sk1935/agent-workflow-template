@@ -7,3 +7,4 @@ recursive-include schemas *.json
 recursive-include examples *.json
 recursive-include scripts *.py
 recursive-include tests *.py
+recursive-include src/agent_workflow/web *

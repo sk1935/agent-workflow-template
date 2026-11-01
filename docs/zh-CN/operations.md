@@ -16,6 +16,31 @@
 | 正在发送或未确认 | 查接收证据，不盲目重发 |
 | 等待输入 | 记具体缺口和来源，到达后由负责人核齐再继续 |
 
+## 本地查看器
+
+运行演示后，在同一个根目录启动查看器：
+
+```bash
+agent-workflow serve --root .
+```
+
+打开 `http://127.0.0.1:8765/`。默认只允许本机访问。
+`--port` 修改端口，`--host` 修改绑定地址；本地使用时保留回环地址。
+按 Ctrl-C 停止。若缺少 `state/workflow.sqlite3`，启动失败并提示先跑 `demo`，不会创建空库。
+
+![查看器：执行中的任务，执行者正在思考](../images/viewer/running-light.webp)
+
+服务只接受 GET 和 HEAD，每个请求单独打开只读 SQLite 连接。
+它展示事实，不修改状态，不替负责人作决定。
+JSON 接口为 `/api/tasks`、`/api/tasks/<task_id>`、
+`/api/tasks/<task_id>/artifacts/<artifact_id>` 和 `/api/meta`，省略执行令牌。
+成果响应带 `intact` 和 `size`；文本预览超过 1 MiB 时截断，并标记 `truncated`。
+成果文件只从 `workspace/` 内读取，静态文件只从包内的 `web/` 目录读取。
+没有 `web/index.html` 时，首页显示纯文本占位说明。
+
+存储使用 SQLite WAL 模式，只读连接也需要对 `state/` 有写权限，用来放 `-wal` 和 `-shm` 两个附属文件。
+状态目录只读时，把查看器指向一份可写的副本。查看器只接受本机地址的 `Host` 请求头。
+
 ## 恢复
 
 演示在两轮执行之间关闭并重开数据库。真实中断先由负责人看已存工作，核旧执行已经停止，

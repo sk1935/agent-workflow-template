@@ -18,6 +18,35 @@ file identity instead of the newest filename or most recent process.
 | Sending/uncertain | Reconcile receiver evidence; do not blindly resend |
 | Waiting for input | Keep exact gap and source; owner verifies arrival before resume |
 
+## Local viewer
+
+After running the demo, start the viewer against the same root:
+
+```bash
+agent-workflow serve --root .
+```
+
+Open `http://127.0.0.1:8765/`. The default binding is accessible only on this machine.
+`--port` changes the port; `--host` changes the binding. Keep the loopback address
+for local use. Press Ctrl-C to stop. If `state/workflow.sqlite3` is missing, startup
+fails with a reminder to run `demo`; the viewer does not create a database.
+
+![Viewer: a running task, the worker is thinking](../images/viewer/running-light.webp)
+
+
+The service accepts GET and HEAD only. Each request opens its own read-only SQLite
+connection. It displays facts without changing state or making owner decisions.
+JSON endpoints are `/api/tasks`, `/api/tasks/<task_id>`,
+`/api/tasks/<task_id>/artifacts/<artifact_id>`, and `/api/meta`. Run tokens are omitted.
+Artifact responses include `intact` and `size`; text previews over 1 MiB are truncated
+and marked `truncated`. File access stays inside `workspace/` for artifacts and the
+package's `web/` directory for static assets. Without `web/index.html`, the home page
+shows a plain-text placeholder.
+
+The store uses SQLite WAL mode, so even a read-only connection needs write access to
+`state/` for the `-wal` and `-shm` side files. Point the viewer at a writable copy when
+the state directory is read-only. The viewer accepts only loopback `Host` headers.
+
 ## Recovery
 
 The demo closes and reopens its database between execution rounds. For an interrupted

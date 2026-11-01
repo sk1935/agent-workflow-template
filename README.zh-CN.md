@@ -43,6 +43,7 @@ PYTHONPATH=src python3 -m agent_workflow demo --root . --language zh-CN
 PYTHONPATH=src python3 -m agent_workflow show TASK-DEMO --root .
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 python3 scripts/check_docs.py
+PYTHONPATH=src python3 -m agent_workflow serve --root .
 ```
 
 PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python`。
