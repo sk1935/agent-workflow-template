@@ -26,7 +26,7 @@ class ViewerStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
 
     def test_list_tasks_counts_cancelled_runs_and_sorts_updates(self):
         with redirect_stdout(io.StringIO()):
@@ -85,7 +85,7 @@ class ViewerHTTPTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         with redirect_stdout(io.StringIO()):
             demo(self.root, "en")
         with Store.open_readonly(self.root) as store:
