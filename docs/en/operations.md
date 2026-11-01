@@ -40,6 +40,10 @@ and marked `truncated`. File access stays inside `workspace/` for artifacts and 
 package's `web/` directory for static assets. Without `web/index.html`, the home page
 shows a plain-text placeholder.
 
+The store uses SQLite WAL mode, so even a read-only connection needs write access to
+`state/` for the `-wal` and `-shm` side files. Point the viewer at a writable copy when
+the state directory is read-only. The viewer accepts only loopback `Host` headers.
+
 ## Recovery
 
 The demo closes and reopens its database between execution rounds. For an interrupted

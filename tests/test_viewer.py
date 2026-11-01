@@ -336,3 +336,33 @@ class ViewerCLITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ViewerHostAndAssetTests(unittest.TestCase):
+    def test_foreign_host_header_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with redirect_stdout(io.StringIO()):
+                demo(root, "en")
+            with patch.object(ViewerHandler, "log_message"):
+                server = ViewerServer(root, port=0)
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/api/tasks"
+                    with urlopen(url, timeout=5) as ok:
+                        self.assertEqual(200, ok.status)
+                    with self.assertRaises(HTTPError) as caught:
+                        urlopen(Request(url, headers={"Host": "attacker.example"}), timeout=5)
+                    self.assertEqual(403, caught.exception.code)
+                    caught.exception.close()
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
+
+    def test_packaged_frontend_files_exist(self):
+        from agent_workflow import viewer
+        for name in ("index.html", "app.js", "style.css"):
+            self.assertTrue((viewer.WEB_ROOT / name).is_file(), name)
+

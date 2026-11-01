@@ -68,6 +68,7 @@ class ViewerServer(ThreadingHTTPServer):
         with Store.open_readonly(self.root):
             pass
         self.version = _version()
+        self.allowed_hosts = {"127.0.0.1", "localhost", "::1", host.strip("[]").lower()}
         super().__init__((host, port), ViewerHandler)
 
 
@@ -95,7 +96,20 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self._json(code, {"error": message or self.responses.get(code, ("Error",))[0]})
 
+    def _host_allowed(self) -> bool:
+        # A page on another site can rebind its own hostname to 127.0.0.1 and read this API.
+        # Only accept requests addressed to the loopback names or the address the server bound.
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            name = host[1:host.find("]")] if "]" in host else host
+        else:
+            name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        return name in self.server.allowed_hosts
+
     def do_GET(self):
+        if not self._host_allowed():
+            self.send_error(403, "Host not allowed")
+            return
         try:
             with Store.open_readonly(self.server.root) as store:
                 store.db.execute("BEGIN")
