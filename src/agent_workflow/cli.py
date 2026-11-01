@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 from .store import Conflict, Store
+from .viewer import serve
 
 
 MESSAGES = {
@@ -96,11 +97,17 @@ def main(argv=None) -> int:
     show = commands.add_parser("show", help="Show durable task facts")
     show.add_argument("task_id")
     show.add_argument("--root", type=Path, default=Path("."))
+    viewer = commands.add_parser("serve", help="Serve the read-only local viewer")
+    viewer.add_argument("--root", type=Path, default=Path("."))
+    viewer.add_argument("--host", default="127.0.0.1")
+    viewer.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
         if args.command == "demo":
             return demo(root, args.language)
+        if args.command == "serve":
+            return serve(root, args.host, args.port)
         with Store(root) as store:
             print(json.dumps(store.snapshot(args.task_id), ensure_ascii=False, indent=2))
         return 0
