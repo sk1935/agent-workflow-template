@@ -1,7 +1,7 @@
 {
   "name": "agent-studio",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "scripts": {
     "engine": "./scripts/bundle-engine.sh",
     "tauri": "tauri"

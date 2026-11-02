@@ -24,3 +24,7 @@ python3 scripts/check_docs.py
 
 更改存储版本前备份；未知版本明确报错，不重置后重新派工作。
 新增外部适配器要登记实测环境、凭据处理、授权边界和完整流程的核对证据。
+
+`src/agent_workflow/web/` 里的页面（查看器和工作台共用）不需要构建。`bloub.js` 是打包好的第三方代码（见
+[NOTICE.md](NOTICE.md)），不要直接改，要从上游整体替换，并同步更新文件头和 NOTICE 里记录的 commit。
+页面外观有明显变化时，更新 `docs/images/` 里的截图。桌面外壳在 `desktop/`，构建方法见[桌面应用](docs/zh-CN/desktop.md)。

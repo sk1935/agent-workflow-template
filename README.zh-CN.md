@@ -37,7 +37,7 @@ flowchart TB
 ## 运行本地示例
 
 升级 v1 状态前先停止旧写进程；`migrate` 全程持写锁，用独立只读连接生成并验证备份。
-studio 在打印的地址提供浏览器里的决策台；桌面外壳和系统通知尚未包含。
+studio 在打印的地址提供浏览器里的决策台；同一个决策台也有带系统通知的 macOS 应用，见[桌面应用](docs/zh-CN/desktop.md)。
 
 需要 Python 3.11 或以上版本。在仓库中直接运行，无需安装依赖：
 
@@ -75,7 +75,8 @@ PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python
 | `agents/en/`、`agents/zh-CN/` | 对应的角色手册，每个会话只加载一种语言 |
 | `docs/en/`、`docs/zh-CN/` | 对应的架构和操作说明 |
 | `config/` | 接入和表达偏好样例，本地 CLI 不读取 |
-| `src/agent_workflow/` | 小型本地状态、执行与交付参考实现，以及适配器接口 |
+| `src/agent_workflow/` | 小型本地状态、执行与交付参考实现、适配器接口，以及查看器和工作台页面（`web/`） |
+| `desktop/` | Agent Studio macOS 应用：包住内置引擎的 Tauri 外壳 |
 | `schemas/` | 带版本的数据协议 |
 | `examples/` | 虚构沟通场景与协议示例 |
 | `methods/` | 任务验收与有证据的复盘方法 |

@@ -1,0 +1,78 @@
+name: Desktop app
+
+# macOS runners cost 10x on private repos: build only for shell changes in a PR, a
+# `desktop-v*` tag (draft Release), or by hand.
+on:
+  push:
+    tags: ['desktop-v*']
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/agent-studio-build
+          key: python-build-standalone-${{ hashFiles('desktop/scripts/bundle-engine.sh') }}
+      - name: Shell unit tests
+        working-directory: desktop/src-tauri
+        run: |
+          mkdir -p resources/python
+          cargo test --locked
+      - name: Build dmg
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          ./scripts/build-dmg.sh
+      - name: Engine starts from the bundle
+        working-directory: desktop
+        run: |
+          PY="src-tauri/target/release/bundle/macos/Agent Studio.app/Contents/Resources/python/bin/python3.12"
+          ROOT=$(mktemp -d)/project
+          "$PY" -I -B -m agent_workflow init --root "$ROOT"
+          sleep 2 | "$PY" -I -B -m agent_workflow studio --root "$ROOT" --handshake --port 0 | head -1 | grep '"token"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-studio-macos-arm64
+          path: desktop/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-studio-macos-arm64
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Agent Studio ${GITHUB_REF_NAME#desktop-v}" --notes "Unsigned macOS build (Apple silicon). See docs/en/desktop.md."

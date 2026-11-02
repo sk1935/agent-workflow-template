@@ -1,7 +1,7 @@
 // Agent Studio front end. One page for both modes:
 //   studio (`agent-workflow studio`): token, attention inbox, human actions, live SSE;
 //   viewer (`agent-workflow serve`): read-only, no token, same project routes.
-import { state, t, h, $, chip, when, who, itemsFor, currentProject, hooks, toast } from "./util.js";
+import { state, t, h, $, chip, when, who, itemsFor, currentProject, hooks, toast, shell } from "./util.js";
 import { Bot, avatar, COLOR } from "./bots.js";
 import { api, ApiError, P, T, listen, takeToken, setToken, getToken, forgetToken } from "./api.js";
 import { LIST_FACE, listHolder, FLOW, stopPlay, stage } from "./stage.js";
@@ -209,11 +209,34 @@ function openSettings() {
       h("button", { class: "icon", type: "button", "aria-label": t().act.close, onclick: closeDialog }, "✕")),
     row(t().set.language, seg),
     row(t().set.identity, h("span", { class: "mono" }, state.me || "—")),
-    row(t().set.projects, h("div", { class: "set-projects" }, state.projects.map((p) => h("div", { class: "set-proj" },
-      h("div", {}, h("b", {}, p.name), " ", chip(p.state, t().projectState[p.state])),
-      h("div", { class: "mono muted" }, p.root))))),
+    row(t().set.projects, h("div", { class: "set-projects" }, ...state.projects.map((p) => h("div", { class: "set-proj" },
+      h("div", { class: "set-proj-main" },
+        h("div", {}, h("b", {}, p.name), " ", chip(p.state, t().projectState[p.state])),
+        h("div", { class: "mono muted" }, p.root)),
+      shell && state.projects.length > 1
+        ? h("button", { class: "pill", type: "button", onclick: (e) => projectCommand(e, "remove_project", { root: p.root }, t().set.projectRemoved) },
+          t().set.removeProject)
+        : null)),
+      shell ? h("div", {}, h("button", { class: "pill", type: "button", onclick: (e) => projectCommand(e, "add_project", undefined, t().set.projectAdded) },
+        t().set.addProject)) : null)),
     row(t().set.version, h("span", { class: "mono" }, state.version))));
   if (!dlg.open) dlg.showModal();
+}
+
+// Desktop app only. The shell restarts the engine with the new project list and hands this
+// page a fresh token through the address, so the settings dialog closes here.
+async function projectCommand(e, cmd, args, done) {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try {
+    const result = await shell(cmd, args);
+    if (cmd === "add_project" && !result) { b.disabled = false; return; } // picker closed
+    closeDialog();
+    toast(done, "good");
+  } catch (err) {
+    b.disabled = false;
+    toast(typeof err === "string" ? err : t().err.other, "bad");
+  }
 }
 
 function setLang(lang) {

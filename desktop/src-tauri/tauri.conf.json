@@ -1,25 +1,36 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Agent Studio",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "identifier": "dev.agentworkflow.studio",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../ui",
+    "beforeBuildCommand": "./scripts/bundle-engine.sh"
   },
   "app": {
     "windows": [],
     "security": {
       "csp": null
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": [
+      "app"
+    ],
     "resources": {
-      "resources/python": "python",
-      "resources/engine": "engine"
+      "resources/python": "python"
     },
-    "icon": ["icons/icon.icns", "icons/icon.png"],
-    "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" }
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
+    },
+    "category": "public.app-category.productivity",
+    "copyright": "MIT License"
   }
 }

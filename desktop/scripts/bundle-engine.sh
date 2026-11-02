@@ -1,6 +1,7 @@
 #!/bin/sh
-# Stage the Python runtime and engine for the app bundle under src-tauri/resources/.
+# Stage the Python runtime with the engine installed into it, under src-tauri/resources/python.
 # The runtime is a pinned python-build-standalone build, verified by SHA-256 before use.
+# The shell then runs `python3.12 -I -B -m agent_workflow studio …`.
 set -eu
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +22,7 @@ fi
 echo "$PBS_SHA  $CACHE/$PBS_FILE" | shasum -a 256 -c -
 
 rm -rf "$OUT"
-mkdir -p "$OUT/engine"
+mkdir -p "$OUT"
 tar -xzf "$CACHE/$PBS_FILE" -C "$OUT"
 
 # Trim what the engine never loads: headers, docs, Tk, tests, pip, and bin symlinks.
@@ -35,14 +36,17 @@ find "$P/bin" -mindepth 1 ! -name python3.12 -exec rm -f {} +
 find "$P" -type l -delete
 find "$P" -name __pycache__ -type d -prune -exec rm -rf {} +
 
-cp -R "$REPO/src/agent_workflow" "$OUT/engine/"
-find "$OUT/engine" -name __pycache__ -type d -prune -exec rm -rf {} +
-cp "$HERE/engine/m0_engine.py" "$OUT/engine/"
-# Installed-distribution metadata, so importlib.metadata reports the version without pyproject.toml.
+# Install the engine as a regular distribution, so `-I -m agent_workflow` finds it and
+# importlib.metadata reports its version without pyproject.toml.
+SITE="$P/lib/python3.12/site-packages"
+cp -R "$REPO/src/agent_workflow" "$SITE/"
+find "$SITE/agent_workflow" -name __pycache__ -type d -prune -exec rm -rf {} +
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)
-DIST="$OUT/engine/three_layer_agent_workflow-$VERSION.dist-info"
+DIST="$SITE/three_layer_agent_workflow-$VERSION.dist-info"
 mkdir -p "$DIST"
 printf 'Metadata-Version: 2.1\nName: three-layer-agent-workflow\nVersion: %s\n' "$VERSION" > "$DIST/METADATA"
+# Precompile once at build time; the shell passes -B so nothing is written into the app bundle.
+"$P/bin/python3.12" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash "$P/lib/python3.12" >/dev/null
 
-"$P/bin/python3.12" -I -c "import sqlite3, ssl, json; print('python ok', sqlite3.sqlite_version)"
-du -sh "$P" "$OUT/engine"
+"$P/bin/python3.12" -I -B -c "import sqlite3, agent_workflow.studio; from importlib.metadata import version; print('engine ok', version('three-layer-agent-workflow'), 'sqlite', sqlite3.sqlite_version)"
+du -sh "$P"

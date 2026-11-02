@@ -106,7 +106,8 @@ Blocked-delivery items require an approved task, and retry actions additionally 
 an intact output. Keys bind kind, project, task, and object, so restarting does not
 change their identities. Items sort by kind then time. `allowed` offers human actions
 from the same facts; it is guidance, not permission to bypass Store checks. A busy
-project offers no actions. The desktop notification scheduler is not implemented here.
+project offers no actions. The [desktop app](desktop.md) turns new keys into system
+notifications and a Dock badge; the engine itself sends none.
 
 ## Local studio
 
