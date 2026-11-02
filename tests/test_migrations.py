@@ -18,7 +18,8 @@ class MigrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # macOS temp paths are symlinks (/var -> /private/var); the CLI prints resolved paths.
+        self.root = Path(self.temp.name).resolve()
         self.path = self.root / 'state' / 'workflow.sqlite3'
 
     def v1(self):
