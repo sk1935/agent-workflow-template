@@ -18,8 +18,8 @@ import time
 import uuid
 
 
-class Conflict(RuntimeError):
-    """The requested action conflicts with current facts or authorization."""
+from .errors import Conflict
+from .migrations import VERSION, V1_SCHEMA, V2_STATEMENTS, check_version, connect_existing
 
 
 def _now() -> str:
@@ -33,82 +33,61 @@ def _id(prefix: str) -> str:
 class Store:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
-        (self.root / "state").mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.root / "state" / "workflow.sqlite3", timeout=30,
-                                  isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        path = self.root / "state" / "workflow.sqlite3"
+        new = not path.exists()
+        if new:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        else:
+            self.db = connect_existing(self.root)
+        try:
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA foreign_keys=ON")
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if new and version == 0:
+                self.db.execute("PRAGMA journal_mode=WAL")
+                self.db.execute("BEGIN IMMEDIATE")
+                # Another initializer may have completed while we waited for the lock.
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
+                    for statement in V1_SCHEMA.split(";"):
+                        if statement.strip() and "PRAGMA user_version" not in statement:
+                            self.db.execute(statement)
+                    for statement in V2_STATEMENTS:
+                        self.db.execute(statement)
+                    self.db.execute(f"PRAGMA user_version={VERSION}")
+                else:
+                    check_version(version, self.root)
+                self.db.execute("COMMIT")
+            else:
+                check_version(version, self.root)
+        except BaseException:
             self.db.close()
-            raise Conflict("Unsupported state version; migrate a backup explicitly.")
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS tasks (
-                id TEXT PRIMARY KEY, owner TEXT NOT NULL, objective TEXT NOT NULL,
-                destination TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL,
-                max_runs INTEGER NOT NULL, next_action TEXT NOT NULL, updated_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS events (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT UNIQUE NOT NULL,
-                task_id TEXT NOT NULL REFERENCES tasks(id), kind TEXT NOT NULL,
-                actor TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS requirements (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                text TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL,
-                revision INTEGER NOT NULL, request_key TEXT UNIQUE NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS runs (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                revision INTEGER NOT NULL, status TEXT NOT NULL, resource TEXT NOT NULL,
-                request_key TEXT UNIQUE NOT NULL, worker TEXT, token TEXT,
-                lease_until REAL, handoff TEXT NOT NULL DEFAULT ''
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS one_live_run ON runs(task_id)
-                WHERE status IN ('queued', 'running');
-            CREATE TABLE IF NOT EXISTS resources (
-                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
-                lease_until REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS artifacts (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                run_id TEXT UNIQUE NOT NULL REFERENCES runs(id), path TEXT NOT NULL,
-                sha256 TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS approvals (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                artifact_id TEXT NOT NULL REFERENCES artifacts(id), revision INTEGER NOT NULL,
-                destination TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS deliveries (
-                id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL REFERENCES approvals(id),
-                status TEXT NOT NULL, authorized_by TEXT NOT NULL, evidence_id TEXT,
-                received_sha256 TEXT, received_destination TEXT
-            );
-            PRAGMA user_version=1;
-        """)
+            raise
 
     @classmethod
-    def open_readonly(cls, root: str | Path) -> Store:
-        """Open existing state without creating a database or changing its schema."""
-        root = Path(root).resolve()
-        path = root / "state" / "workflow.sqlite3"
-        if not path.is_file():
-            raise Conflict(f"State database not found: {path}. Run agent-workflow demo --root {root} first.")
+    def _open(cls, root, *, readonly):
         store = cls.__new__(cls)
-        store.root = root
-        store.db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30,
-                                   isolation_level=None)
+        store.root = Path(root).resolve()
+        store.db = connect_existing(store.root, readonly=readonly)
         try:
             store.db.row_factory = sqlite3.Row
-            store.db.execute("PRAGMA query_only=ON")
-            if store.db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                raise Conflict("Unsupported state version; migrate a backup explicitly.")
+            store.db.execute("PRAGMA query_only=ON" if readonly else "PRAGMA foreign_keys=ON")
+            check_version(store.db.execute("PRAGMA user_version").fetchone()[0], store.root)
         except BaseException:
             store.db.close()
             raise
         return store
+
+    @classmethod
+    def open_existing(cls, root: str | Path) -> Store:
+        """Open version 2 for writing without creating missing state."""
+        return cls._open(root, readonly=False)
+
+    @classmethod
+    def open_readonly(cls, root: str | Path) -> Store:
+        """Open existing version 2 without initializing or migrating state."""
+        return cls._open(root, readonly=True)
 
     def close(self) -> None:
         self.db.close()
@@ -123,6 +102,7 @@ class Store:
     def _transaction(self):
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            check_version(self.db.execute("PRAGMA user_version").fetchone()[0], self.root)
             yield
             self.db.execute("COMMIT")
         except BaseException:

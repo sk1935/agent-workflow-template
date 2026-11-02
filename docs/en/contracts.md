@@ -51,4 +51,4 @@ Document adapter/runtime versions and the manual/configuration revision used by
 each session or run. Validate incoming contracts before invoking state mutations.
 Migrate stored state explicitly from a backup. Unknown versions stop processing
 instead of silently resetting task identity. The reference currently supports
-storage version 1 and provides no automated migration command.
+storage version 2. Version 1 requires the explicit, backup-first `migrate` command.

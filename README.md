@@ -97,3 +97,7 @@ documented integration work, not preinstalled features. See the [coverage table]
 No original production configuration or operational history is included.
 
 [MIT license](LICENSE) · [Contribution guide](CONTRIBUTING.md) · [Provenance](NOTICE.md)
+
+```bash
+agent-workflow migrate --root .  # Stop old writers first; backs up v1 before upgrading.
+```

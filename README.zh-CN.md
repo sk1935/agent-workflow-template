@@ -87,3 +87,7 @@ PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python
 仓库不包含原系统的生产配置或运行历史。
 
 [MIT 许可证](LICENSE) · [维护说明](CONTRIBUTING.zh-CN.md) · [来源说明](NOTICE.md)
+
+```bash
+agent-workflow migrate --root .  # 先停旧写进程；先备份 v1 再升级。
+```

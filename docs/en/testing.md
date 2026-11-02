@@ -13,6 +13,8 @@ Install `.[dev]` to include JSON Schema validation. CI installs those extras and
 tests on Ubuntu with Python 3.11 and 3.13. Tests use temporary roots, fictional
 content, and local files; no real channel or account is contacted.
 
+- Explicit v1 to v2 migration holds the write lock through verified backup and upgrade; concurrent writers wait, failures roll back, and old/unknown state is not silently reset.
+
 ## Behavior covered locally
 
 - Duplicate intake and execution identities do not create duplicate work.

@@ -72,15 +72,19 @@ automatic reload. These runtime mechanisms are specified, not implemented here.
 
 ## Backup and upgrades
 
-Back up the state database with SQLite's backup API and copy the workspace while
-writers are stopped. Copying a live SQLite file without its transaction state may
-produce an inconsistent backup. Preserve original identities when restoring.
-Test restoration in another root before resuming real actions.
-
-Storage version 1 is enforced; unknown versions fail visibly. There is no automatic
-migration. Export or migrate a backup explicitly when changing contracts. Version
-role manuals and keep English/Chinese tracks aligned. Retention policies may remove
-old working material only after human policy and unresolved obligations allow it.
+Storage version 2 is enforced. New roots can be initialized with
+`agent-workflow init --root <root>`. Existing v1 state is refused with an explicit
+`agent-workflow migrate --root <root>` instruction; opening never upgrades it.
+Stop old writer processes before migration: old code checks the version only on open.
+The migration holds a write lock throughout. Before any writes, a separate read-only
+connection backs up the committed v1 database with SQLite's backup API. The backup is
+validated for integrity, version, and table counts before the locked connection upgrades.
+Backups are named `state/backups/workflow-v1-<UTC timestamp>.sqlite3`; collisions get a
+numeric suffix, never an overwrite. Failure rolls back and removes the incomplete backup.
+Version 2 migration is a no-op. Unknown versions remain refused. The workspace is not
+changed; copy it separately while writers are stopped. Test restoration in another root.
+Role manuals stay versioned and bilingual. Retention requires human policy and resolved
+obligations.
 
 ## Budgets and observability
 
