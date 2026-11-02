@@ -145,7 +145,7 @@ class Store:
                         (status, next_action, _now(), task_id))
 
     def create_task(self, task_id: str, *, objective: str, owner: str, destination: str,
-                    event_id: str, max_runs: int = 4) -> dict:
+                    event_id: str, max_runs: int = 4, actor: str = "manager") -> dict:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", task_id):
             raise ValueError("Task IDs use 1–64 letters, digits, underscores, or hyphens.")
         if not all(str(x).strip() for x in (objective, owner, destination, event_id)) or max_runs < 1:
@@ -164,7 +164,7 @@ class Store:
             self.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
                             (task_id, owner, objective, destination, "ready", 0, max_runs,
                              "Owner prepares requirements and an execution request.", _now()))
-            self._event(task_id, "task.created", "manager", {"objective": objective}, "intake:" + event_id)
+            self._event(task_id, "task.created", actor, {"objective": objective, "owner": owner}, "intake:" + event_id)
         return self.task(task_id)
 
     def task(self, task_id: str) -> dict:
@@ -505,14 +505,104 @@ class Store:
                 raise Conflict("Stop and inspect the external worker before changing task control.")
             if task["status"] in ("cancelled", "delivered"):
                 raise Conflict("A terminal task requires a new requirement or a new task identity.")
-            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
-            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
-            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
-                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+            self._invalidate_pending(task_id)
             self._status(task_id, status, reason)
             if status == "cancelled":
                 self.db.execute("UPDATE questions SET state='superseded' WHERE task_id=? AND state='open'", (task_id,))
             self._event(task_id, "task.control", actor, {"status": status, "reason": reason})
+
+    def _invalidate_pending(self, task_id):
+        self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+        self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+        self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                        "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+
+    def reassign_owner(self, task_id, *, actor, new_owner, reason):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            new_owner = _text(new_owner, "new_owner")
+            reason = _text(reason, "reason", 20000)
+            if new_owner == task["owner"]:
+                return task
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot reassign a cancelled task.")
+            self.db.execute("UPDATE tasks SET owner=?,next_action=?,updated_at=? WHERE id=?",
+                            (new_owner, f"{new_owner} reviews current facts and decides the next step.", _now(), task_id))
+            self._event(task_id, "task.owner_changed", actor,
+                        {"from": task["owner"], "to": new_owner, "reason": reason})
+            return self.task(task_id)
+
+    def _resume_status(self, task):
+        previous = next((e["payload"] for e in reversed(self.history(task["id"]))
+                         if e["kind"] == "task.control" and e["payload"].get("status") == "paused"), {})
+        status = previous.get("from", "ready")
+        if status == "approved" and not self.db.execute(
+                "SELECT 1 FROM approvals WHERE task_id=? AND revision=? AND status='valid'",
+                (task["id"], task["revision"])).fetchone():
+            status = "review"
+        if status == "review" and not self.db.execute(
+                "SELECT 1 FROM artifacts a JOIN runs r ON r.id=a.run_id "
+                "WHERE a.task_id=? AND r.revision=? AND r.status='completed'",
+                (task["id"], task["revision"])).fetchone():
+            status = "ready"
+        return status
+
+    def human_control(self, task_id, *, actor, status, reason):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            if status not in ("paused", "ready", "cancelled"):
+                raise ValueError("Choose paused, ready, or cancelled.")
+            reason = _text(reason, "reason", 20000)
+            if status == "ready" and task["status"] == "waiting_input":
+                self._owner(task_id, actor)
+            if task["status"] == status:
+                return task
+            payload = {"status": status, "reason": reason}
+            if status in ("paused", "cancelled"):
+                if task["status"] in ("cancelled", "delivered"):
+                    raise Conflict("A terminal task cannot be paused or cancelled.")
+                if self.db.execute("SELECT 1 FROM runs WHERE task_id=? AND status='running'", (task_id,)).fetchone():
+                    raise Conflict("Stop and inspect the external worker before changing task control.")
+                if status == "paused":
+                    payload["from"] = task["status"]
+                else:
+                    self._invalidate_pending(task_id)
+                    self.db.execute("UPDATE questions SET state='superseded' WHERE task_id=? AND state='open'", (task_id,))
+                next_action = reason
+            else:
+                if task["status"] not in ("paused", "waiting_input"):
+                    raise Conflict("Only paused or waiting-input tasks can resume.")
+                status = self._resume_status(task) if task["status"] == "paused" else "ready"
+                payload["status"] = status
+                next_action = {
+                    "ready": "Owner arranges work for the current requirements.",
+                    "review": "Owner checks the actual output against current requirements.",
+                    "approved": "Human authorizes delivery of this exact version.",
+                }.get(status)
+                if next_action is None:
+                    next_action = next((e["payload"]["reason"] for e in reversed(self.history(task_id))
+                                        if e["kind"] == "task.control" and e["payload"].get("status") == status), reason)
+            self._status(task_id, status, next_action)
+            self._event(task_id, "task.control", actor, payload)
+            return self.task(task_id)
+
+    def confirm_not_sent(self, delivery_id, *, actor, evidence):
+        _human(actor)
+        with self._transaction():
+            delivery = self._row("deliveries", delivery_id)
+            evidence = _text(evidence, "evidence", 20000)
+            if delivery["status"] == "not_sent":
+                return delivery
+            if delivery["status"] not in ("sending", "uncertain"):
+                raise Conflict("Only an unresolved send can be confirmed not sent.")
+            approval = self._row("approvals", delivery["approval_id"])
+            evidence_id = actor + ":" + evidence
+            self.db.execute("UPDATE deliveries SET status='not_sent',evidence_id=? WHERE id=?", (evidence_id, delivery_id))
+            self._event(approval["task_id"], "delivery.result", actor,
+                        {"id": delivery_id, "outcome": "not_sent", "evidence_id": evidence_id, "confirmed_by": actor})
+            return self._row("deliveries", delivery_id)
 
     def _check_artifact(self, artifact: dict):
         path = (self.root / artifact["path"]).resolve()

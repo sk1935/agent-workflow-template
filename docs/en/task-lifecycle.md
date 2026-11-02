@@ -91,3 +91,17 @@ work invalidation. Its source is the input identity. If the submitting human alr
 owns the task, the same transaction receives and registers the input. Earlier inputs
 and source text remain in history. Cancelled tasks refuse new input and registration;
 legal retries return their existing rows.
+
+## Human ownership and control
+
+A human can explicitly take over or hand back a task, including while a run is active.
+The owner change records both identities and its reason; approval and task status stay
+unchanged. Creation records the actor and original owner for this history.
+Human pause preserves queued work, approval, and queued delivery. No running worker
+may be paused or cancelled without a verified stop. Resume restores the pre-pause
+state, degrading approved to review without current approval, then review to ready
+without a current completed output. An owner pause without a saved prior state resumes
+to ready. Resuming waiting_input directly requires the human to own the task.
+Cancellation invalidates queued runs, valid approvals, queued/not-sent deliveries, and
+open questions. Delivered tasks cannot be paused or cancelled. A human can record
+independent evidence that an unresolved send did not happen before retrying it.
