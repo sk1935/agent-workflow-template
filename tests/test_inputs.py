@@ -38,7 +38,12 @@ class InputTests(StoreCase):
         self.assertEqual(row, self.submit())
         self.assertEqual(1, self.store.task('T')['revision'])
         before = self.store.snapshot('T')
-        with patch.object(self.store, '_event', side_effect=RuntimeError('injected')):
+        record = self.store._event
+        def fail_last(task_id, kind, *args, **kwargs):
+            if kind == 'input.registered':
+                raise RuntimeError('injected after requirement insertion')
+            return record(task_id, kind, *args, **kwargs)
+        with patch.object(self.store, '_event', side_effect=fail_last):
             with self.assertRaises(RuntimeError):
                 self.submit('fail')
         self.assertEqual(before, self.store.snapshot('T'))

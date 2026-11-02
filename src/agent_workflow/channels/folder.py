@@ -115,11 +115,12 @@ def deliver(store, delivery_id) -> dict:
             # Reopen after publication/uncertain persistence; do not reuse copied bytes.
             return _receipt(store, delivery_id, facts, target)
         except Exception as exc:
-            if owned_temp:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            # This exact temporary name belongs to this delivery, including a remnant
+            # that caused exclusive creation to fail. Never touch a candidate target.
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
             if published:
                 # Never claim not_sent after publication, even if persistence failed.
                 try:

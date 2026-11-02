@@ -91,6 +91,7 @@ class StudioServer(ThreadingHTTPServer):
         self.allowed_hosts = {'127.0.0.1', 'localhost', '::1', host.strip('[]').lower()}
         self._connections = set()
         self._connections_guard = threading.Lock()
+        self._connections_done = threading.Condition(self._connections_guard)
         self.event_hub = None
         super().__init__((host, port), StudioHandler)
         try:
@@ -123,12 +124,18 @@ class StudioServer(ThreadingHTTPServer):
         return connection, address
 
     def close_request(self, request):
-        with self._connections_guard:
+        with self._connections_done:
             self._connections.discard(request)
+            self._connections_done.notify_all()
         super().close_request(request)
 
     def handle_error(self, request, client_address):
-        print('Studio request failed.', file=sys.stderr)
+        # Daemon request threads must not hold Python's buffered stderr lock while
+        # the CLI interpreter exits. Never include request URLs or tokens here.
+        try:
+            os.write(2, b'Studio request failed.\n')
+        except OSError:
+            pass
 
     def server_close(self):
         if self.event_hub is not None:
@@ -142,8 +149,18 @@ class StudioServer(ThreadingHTTPServer):
                 pass
             connection.close()
         super().server_close()
-        for project in self.projects.values():
-            project.close()
+        with self._connections_done:
+            finished = self._connections_done.wait_for(lambda: not self._connections, timeout=0.3)
+        def release_projects():
+            # A slow in-flight write retains ownership until it ends (or process exit).
+            with self._connections_done:
+                self._connections_done.wait_for(lambda: not self._connections)
+            for project in self.projects.values():
+                project.close()
+        if finished:
+            release_projects()
+        else:
+            threading.Thread(target=release_projects, daemon=True).start()
 
 
 class StudioHandler(ViewerHandler):
@@ -159,7 +176,10 @@ class StudioHandler(ViewerHandler):
 
     def _error(self, status, code, message):
         self.close_connection = True
-        self._json(status, {'error': message, 'code': code})
+        try:
+            self._json(status, {'error': message, 'code': code})
+        except OSError:
+            pass  # Client disconnected, including shutdown of a slow body reader.
 
     def send_error(self, code, message=None, explain=None):
         if code == 501:
@@ -261,7 +281,14 @@ class StudioHandler(ViewerHandler):
                 return
             raise APIError(409, 'needs_migration', 'Migrate this project first (backs up before upgrading).')
         opener = Store.open_existing if write else Store.open_readonly
-        with opener(project.root) as store:
+        try:
+            store = opener(project.root)
+        except (Conflict, sqlite3.Error, OSError) as exc:
+            state = project.state()
+            if state['version'] == 1 and state['state'] != 'unavailable':
+                raise APIError(409, 'needs_migration', 'Migrate this project first.') from exc
+            raise APIError(503, 'unavailable', 'Workflow state is unavailable.') from exc
+        with store:
             if not write:
                 store.db.execute('BEGIN')
             yield store
@@ -397,6 +424,8 @@ def studio(roots, *, me='human:local', host='127.0.0.1', port=8766, handshake=Fa
                     # Raw fd reads avoid a buffered-stdin lock during SIGTERM shutdown.
                     while os.read(sys.stdin.fileno(), 4096):
                         pass
+                except OSError:
+                    pass
                 finally:
                     stopped.set()
             threading.Thread(target=watch_stdin, daemon=True).start()

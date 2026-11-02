@@ -36,6 +36,9 @@ flowchart TB
 
 ## 运行本地示例
 
+升级 v1 状态前先停止旧写进程；`migrate` 全程持写锁，用独立只读连接生成并验证备份。
+studio 是本地决策 API，尚未包含桌面决策界面或通知调度器。
+
 需要 Python 3.11 或以上版本。在仓库中直接运行，无需安装依赖：
 
 ```bash
@@ -44,6 +47,8 @@ PYTHONPATH=src python3 -m agent_workflow show TASK-DEMO --root .
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 python3 scripts/check_docs.py
 PYTHONPATH=src python3 -m agent_workflow serve --root .
+PYTHONPATH=src python3 -m agent_workflow studio --root . --me human:local
+PYTHONPATH=src python3 -m agent_workflow migrate --root .
 ```
 
 PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python`。
@@ -87,11 +92,3 @@ PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python
 仓库不包含原系统的生产配置或运行历史。
 
 [MIT 许可证](LICENSE) · [维护说明](CONTRIBUTING.zh-CN.md) · [来源说明](NOTICE.md)
-
-```bash
-agent-workflow migrate --root .  # 先停旧写进程；先备份 v1 再升级。
-```
-
-```bash
-agent-workflow studio --root . --me human:local  # 本地人的决策 API。
-```

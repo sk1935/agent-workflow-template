@@ -88,7 +88,8 @@ class MigrationTests(unittest.TestCase):
 
     def test_transaction_rechecks_version(self):
         with Store(self.root) as store:
-            store.db.execute('PRAGMA user_version=99')
+            with closing(sqlite3.connect(self.path, isolation_level=None)) as other:
+                other.execute('PRAGMA user_version=99')
             with self.assertRaises(Conflict):
                 store.create_task('T', owner='o', objective='x', destination='x', event_id='e')
             self.assertFalse(store.db.in_transaction)

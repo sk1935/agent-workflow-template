@@ -2,7 +2,7 @@
 
 [English](../en/adapters.md)
 
-Python [接口文件](../../src/agent_workflow/adapters.py)仅声明协议，未打包真实模型、消息渠道或手机接入。
+Python [接口文件](../../src/agent_workflow/adapters.py)声明接入协议。本地文件夹渠道已实现；未打包认证模型、消息渠道或手机连接器。
 
 ## 模型运行器
 

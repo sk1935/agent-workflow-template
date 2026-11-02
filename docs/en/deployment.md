@@ -25,13 +25,15 @@ requires no downloaded package beyond the build/install tooling.
 
 | Path under `--root` | Contents |
 |---|---|
-| `state/workflow.sqlite3` | Tasks, requirements, runs, approvals, deliveries, ordered events |
+| `state/workflow.sqlite3` | Tasks, requirements, runs, approvals, deliveries, questions, inputs, ordered events |
+| `state/backups/` | Verified pre-migration state backups |
+| `state/studio.lock` | Studio project ownership lock |
 | `workspace/<task>/outputs/<run>/` | Preserved output for that run |
 | `workspace/<task>/receiver/` | Local demo's received file |
 
 These are private runtime files ignored by Git. Closing and reopening a `Store`
-keeps task identity and facts. The CLI is a local demonstration and inspector,
-not a daemon, scheduler, or general-purpose task authoring UI.
+keeps task identity and facts. The CLI provides a local demonstration, inspector, and explicit migration.
+Studio adds a local human-decision API, not an autonomous runner or scheduler.
 
 ## Connect a real system incrementally
 
@@ -62,3 +64,6 @@ No production daemon is installed by these commands.
 `agent-workflow studio` runs a local HTTP decision service, not an autonomous runner.
 It uses only the Python standard library. Keep its host bound to loopback and protect
 the per-launch token. No external model, mail, or messaging connector is installed.
+
+Studio uses POSIX flock and is supported here on macOS/Linux. The core demo and
+viewer remain separate from the future Windows studio lock implementation.

@@ -8,6 +8,8 @@ import time
 from .errors import Conflict
 from .migrations import connect_existing
 
+PING_SECONDS = 15
+
 
 class EventHub:
     def __init__(self, projects):
@@ -88,7 +90,7 @@ class EventHub:
         try:
             handler.wfile.write(b'retry: 2000\n\nevent: hello\ndata: {}\n\n')
             handler.wfile.flush()
-            ping_at = time.monotonic() + 15
+            ping_at = time.monotonic() + PING_SECONDS
             while not self.stopped.is_set():
                 with self.condition:
                     self.condition.wait_for(lambda: self.stopped.is_set() or seen != self.revisions,
@@ -102,7 +104,7 @@ class EventHub:
                     handler.wfile.write(b'event: change\ndata: ' + data + b'\n\n')
                 if time.monotonic() >= ping_at:
                     handler.wfile.write(b': ping\n\n')
-                    ping_at = time.monotonic() + 15
+                    ping_at = time.monotonic() + PING_SECONDS
                 handler.wfile.flush()
         except (OSError, ValueError):
             pass

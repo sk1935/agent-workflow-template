@@ -41,6 +41,10 @@ owner; approval remains an explicit owner action.
 
 ## Try the local reference
 
+Stop old writers before migrating v1 state; `migrate` holds the write lock while
+a separate read-only connection creates and verifies a backup. Studio is a local
+decision API; its desktop decision UI and notification scheduler are not included.
+
 Python 3.11 or newer is required. From this repository, without installing anything:
 
 ```bash
@@ -49,6 +53,8 @@ PYTHONPATH=src python3 -m agent_workflow show TASK-DEMO --root .
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 python3 scripts/check_docs.py
 PYTHONPATH=src python3 -m agent_workflow serve --root .
+PYTHONPATH=src python3 -m agent_workflow studio --root . --me human:local
+PYTHONPATH=src python3 -m agent_workflow migrate --root .
 ```
 
 On PowerShell, set `$env:PYTHONPATH = 'src'` and use `python` in place of `python3`.
@@ -97,11 +103,3 @@ documented integration work, not preinstalled features. See the [coverage table]
 No original production configuration or operational history is included.
 
 [MIT license](LICENSE) · [Contribution guide](CONTRIBUTING.md) · [Provenance](NOTICE.md)
-
-```bash
-agent-workflow migrate --root .  # Stop old writers first; backs up v1 before upgrading.
-```
-
-```bash
-agent-workflow studio --root . --me human:local  # Local human-decision API.
-```

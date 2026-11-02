@@ -57,6 +57,9 @@ class HumanControlTests(StoreCase):
         with self.assertRaises(Conflict):
             self.store.prepare_delivery(approval['id'], authorized_by=self.me)
         self.assertEqual('approved', self.control('ready')['status'])
+        count = len(self.store.history('T'))
+        self.assertEqual('approved', self.control('ready')['status'])
+        self.assertEqual(count, len(self.store.history('T')))
         self.store.begin_send(delivery['id'])
 
     def test_resume_approved_downgrades_to_review_without_approval(self):
@@ -64,6 +67,9 @@ class HumanControlTests(StoreCase):
         self.control('paused')
         self.store.db.execute("UPDATE approvals SET status='superseded' WHERE id=?", (approval['id'],))
         self.assertEqual('review', self.control('ready')['status'])
+        count = len(self.store.history('T'))
+        self.assertEqual('review', self.control('ready')['status'])
+        self.assertEqual(count, len(self.store.history('T')))
 
     def test_resume_approved_downgrades_to_ready_after_new_revision(self):
         self.delivery()

@@ -98,11 +98,11 @@ class FolderTests(StoreCase):
         self.assertFalse(self.tmp.exists())
         self.assertFalse(self.primary.exists())
 
-    def test_existing_temp_is_not_overwritten(self):
+    def test_existing_temp_is_not_overwritten_and_is_cleaned_on_failure(self):
         self.tmp.write_text('old attempt')
         row = folder.deliver(self.store, self.did)
         self.assertEqual('not_sent', row['status'])
-        self.assertEqual('old attempt', self.tmp.read_text())
+        self.assertFalse(self.tmp.exists())
         self.assertFalse(self.primary.exists())
 
     def test_target_creation_race_reselects_once(self):

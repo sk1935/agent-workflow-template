@@ -567,6 +567,12 @@ class Store:
                 self._owner(task_id, actor)
             if task["status"] == status:
                 return task
+            if status == "ready" and task["status"] in ("approved", "review"):
+                # A resume may restore approved/review rather than literal ready.
+                # Recognize that completed resume before rejecting other source states.
+                control = next((e for e in reversed(self.history(task_id)) if e["kind"] == "task.control"), None)
+                if control and control["payload"].get("status") == task["status"] and self._resume_status(task) == task["status"]:
+                    return task
             payload = {"status": status, "reason": reason}
             if status in ("paused", "cancelled"):
                 if task["status"] in ("cancelled", "delivered"):

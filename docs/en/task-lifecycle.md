@@ -52,7 +52,8 @@ The reference supports wait/pause/cancel between runs. A live worker must first
 stop through its execution adapter. Use `confirm_run_stopped` after a verified stop,
 or `recover_expired` for an expired run with the same stop evidence. Neither
 method kills remote work.
-Cancellation preserves history and files. Resume is a deliberate owner action.
+Cancellation preserves history and files. Resuming waiting_input requires the owner;
+a human can resume a human-paused task using the restoration rules below.
 
 ## Wake-up and human interaction contract
 
