@@ -9,7 +9,7 @@ import mimetypes
 from pathlib import Path
 import sqlite3
 import tomllib
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from .store import Conflict, Store
 from .projects import projects_for
@@ -87,6 +87,29 @@ class ViewerServer(ThreadingHTTPServer):
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        # BaseHTTPRequestHandler folds leading // in self.path. Validate the original
+        # request target before any method dispatch, including unsupported methods.
+        target = self.requestline.split()[1]
+        encoded, _, query = target.partition("?")
+        try:
+            path = unquote(encoded, errors="strict")
+            if (not encoded.startswith("/") or encoded.startswith("//")
+                    or "%2f" in encoded.lower() or "#" in target
+                    or not path.startswith("/") or "//" in path or "\\" in path
+                    or any(ord(c) < 32 or ord(c) == 127 for c in path)):
+                raise ValueError("Invalid request target")
+            parts = [] if path == "/" else path[1:].split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                raise ValueError("Invalid path segment")
+        except (ValueError, UnicodeError):
+            self.send_error(404, "Not found")
+            return False
+        self.route_path, self.route_parts, self.route_query = path, parts, query
+        return True
+
     def log_message(self, format, *args):
         if getattr(self, "path", "").split("?", 1)[0] != "/api/events":
             super().log_message(format, *args)
@@ -129,31 +152,28 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self.send_error(403, "Host not allowed")
             return
         try:
-            path = unquote(urlsplit(self.path).path, errors="strict")
-            if "\x00" in path or "\\" in path or ".." in path.split("/"):
-                raise FileNotFoundError
-            if path == "/api/events":
+            path, parts = self.route_path, self.route_parts
+            if parts == ["api", "events"]:
                 if self.command == "HEAD":
                     self._reply(200, b"", "text/event-stream")
                 else:
                     self.server.event_hub.stream(self)
                 return
-            if path == "/api/projects":
+            if parts == ["api", "projects"]:
                 self._json(200, {"projects": [p.state() for p in self.server.projects.values()]})
                 return
-            if path.startswith("/api/projects/"):
-                parts = path.strip("/").split("/")
+            if parts[:2] == ["api", "projects"]:
                 if len(parts) < 4 or parts[2] not in self.server.projects or parts[3] != "tasks":
                     raise FileNotFoundError
-                path = "/api/" + "/".join(parts[3:])
+                parts = ["api", *parts[3:]]
             with Store.open_readonly(self.server.root) as store:
                 store.db.execute("BEGIN")
-                if path == "/api/meta":
+                if parts == ["api", "meta"]:
                     self._json(200, {"root": str(store.root), "version": self.server.version})
-                elif path == "/api/tasks":
+                elif parts == ["api", "tasks"]:
                     self._json(200, {"tasks": store.list_tasks()})
-                elif path.startswith("/api/") or path == "/api":
-                    self._api(store, path)
+                elif parts[:1] == ["api"]:
+                    self._api(store, parts)
                 else:
                     self._static(path)
         except FileNotFoundError:
@@ -167,8 +187,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
-    def _api(self, store: Store, path: str):
-        parts = path.strip("/").split("/")
+    def _api(self, store: Store, parts: list[str]):
         if len(parts) not in (3, 5) or parts[:2] != ["api", "tasks"]:
             raise FileNotFoundError
         if len(parts) == 5:

@@ -113,6 +113,8 @@ All `/api/*` requests require `X-Engine-Token`. Static files do not require a to
 POST requires JSON, a Content-Length, and at most 256 KB. If Origin is present it must
 be `http://127.0.0.1:<port>` or `http://localhost:<port>`. No CORS headers are returned.
 Host validation follows the viewer whitelist. Request URLs are not logged.
+Studio and the viewer reject relative paths, repeated or encoded slash separators,
+and empty path segments. Authentication and routing share the validated path segments.
 `--me` is the human identity for every write; identity assertions in bodies are ignored.
 The API supports new tasks, answers, inputs, ownership, human control, approval,
 explicit folder-delivery authorization, reconciliation, and migration. It never creates

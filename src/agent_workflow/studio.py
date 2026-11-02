@@ -13,7 +13,7 @@ import socket
 import sqlite3
 import sys
 import threading
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs
 
 from .attention import allowed, attention, running_runs, sort_key
 from .channels import channel_for, project_lock
@@ -184,11 +184,13 @@ class StudioHandler(ViewerHandler):
     def send_error(self, code, message=None, explain=None):
         if code == 501:
             return self._error(405, 'method_not_allowed', 'Method not allowed.')
+        if code == 404:
+            return self._error(404, 'not_found', 'Not found.')
         self._error(code, 'invalid' if code < 500 else 'internal', message or 'Request failed.')
 
-    def _authenticate(self, path, query):
+    def _authenticate(self, parts, query):
         supplied = self.headers.get('X-Engine-Token', '')
-        if self.command == 'GET' and path == '/api/events' and not supplied:
+        if self.command == 'GET' and parts == ['api', 'events'] and not supplied:
             supplied = parse_qs(query).get('token', [''])[0]
         if not hmac.compare_digest(supplied.encode('utf-8'), self.server.token.encode('utf-8')):
             raise APIError(401, 'unauthorized', 'Missing or invalid engine token.')
@@ -221,24 +223,21 @@ class StudioHandler(ViewerHandler):
         try:
             if not self._host_allowed():
                 raise APIError(403, 'forbidden_host', 'Host not allowed.')
-            url = urlsplit(self.path)
-            path = unquote(url.path, errors='strict')
-            if '\x00' in path or '\\' in path or '..' in path.split('/'):
-                _not_found()
-            is_api = path == '/api' or path.startswith('/api/')
+            parts = self.route_parts
+            is_api = parts[:1] == ['api']
             if self.command not in ('GET', 'POST'):
                 raise APIError(405, 'method_not_allowed', 'Method not allowed.')
             if is_api:
-                self._authenticate(path, url.query)
+                self._authenticate(parts, self.route_query)
             if self.command == 'POST':
                 body = self._body()
-                self._json(200, self._write(path, body))
+                self._json(200, self._write(parts, body))
             elif not is_api:
-                self._static(path)
-            elif path == '/api/events':
+                self._static(self.route_path)
+            elif parts == ['api', 'events']:
                 self.server.event_hub.stream(self)
             else:
-                self._json(200, self._read(path))
+                self._json(200, self._read(parts))
         except APIError as exc:
             self._error(exc.status, exc.code, exc.message)
         except FileNotFoundError:
@@ -259,8 +258,7 @@ class StudioHandler(ViewerHandler):
     do_HEAD = _dispatch
     do_OPTIONS = _dispatch
 
-    def _project_route(self, path):
-        parts = path.strip('/').split('/')
+    def _project_route(self, parts):
         if len(parts) < 3 or parts[:2] != ['api', 'projects']:
             _not_found()
         project = self.server.projects.get(parts[2])
@@ -293,12 +291,12 @@ class StudioHandler(ViewerHandler):
                 store.db.execute('BEGIN')
             yield store
 
-    def _read(self, path):
-        if path == '/api/meta':
+    def _read(self, parts):
+        if parts == ['api', 'meta']:
             return {'version': self.server.version, 'me': self.server.me, 'mode': 'studio'}
-        if path == '/api/projects':
+        if parts == ['api', 'projects']:
             return {'projects': [p.state() for p in self.server.projects.values()]}
-        if path == '/api/attention':
+        if parts == ['api', 'attention']:
             items, running = [], 0
             for project in self.server.projects.values():
                 state = project.state()
@@ -307,7 +305,7 @@ class StudioHandler(ViewerHandler):
                         items.extend(attention(store, me=self.server.me, project=project.id))
                         running += running_runs(store)
             return {'items': sorted(items, key=sort_key), 'running': running}
-        project, parts = self._project_route(path)
+        project, parts = self._project_route(parts)
         with self._store(project) as store:
             if parts == ['tasks']:
                 return {'tasks': store.list_tasks()}
@@ -324,8 +322,8 @@ class StudioHandler(ViewerHandler):
             artifact = _object(store, 'artifacts', parts[3], parts[1])
             return _artifact(store.root, artifact, content=True)
 
-    def _write(self, path, body):
-        project, parts = self._project_route(path)
+    def _write(self, parts, body):
+        project, parts = self._project_route(parts)
         if parts == ['migrate']:
             with self._store(project, write=True, allow_migration=True):
                 return migrate(project.root)
