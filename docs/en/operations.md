@@ -151,6 +151,8 @@ Open the printed URL. The page moves the token from the fragment into this tab's
 storage and removes it from the address; reloading the tab keeps working, a new tab
 needs the printed URL again. A rejected token locks the page until it is reopened.
 
+![Decision desk: authorizing a delivery](../images/studio/authorize-light.webp)
+
 The left column shows **Needs you** (attention items across all projects) above the task
 list; **New task** creates a task with a folder destination. Selecting an item opens its
 task with action cards in place of the next-step banner: authorize delivery (the dialog
