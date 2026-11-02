@@ -102,3 +102,22 @@ produce no items. Keys bind kind, project, task, and object, so restarting does 
 change their identities. Items sort by kind then time. `allowed` offers human actions
 from the same facts; it is guidance, not permission to bypass Store checks. A busy
 project offers no actions. The notification scheduler and UI are not implemented here.
+
+## Local studio
+
+Start `agent-workflow studio --root <project> --me human:local`. Repeat `--root` for
+multiple projects. Without a root it uses the current directory. The default address
+is `127.0.0.1:8766`; keep the binding local. `--host` and `--port` choose the binding.
+The printed URL contains a fresh token in its fragment. Treat it as a local secret.
+All `/api/*` requests require `X-Engine-Token`. Static files do not require a token.
+POST requires JSON, a Content-Length, and at most 256 KB. If Origin is present it must
+be `http://127.0.0.1:<port>` or `http://localhost:<port>`. No CORS headers are returned.
+Host validation follows the viewer whitelist. Request URLs are not logged.
+`--me` is the human identity for every write; identity assertions in bodies are ignored.
+The API supports new tasks, answers, inputs, ownership, human control, approval,
+explicit folder-delivery authorization, reconciliation, and migration. It never creates
+missing project state. Project status is rechecked on each request. Read requests use
+separate read-only connections; writes use existing-state connections. UI clients
+should honor available actions, then handle conflicts from the authoritative Store.
+Reposting an already authorized delivery reconciles an unresolved send or returns its
+confirmed row; it does not resend or create another authorization.

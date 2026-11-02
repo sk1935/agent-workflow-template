@@ -106,9 +106,17 @@ def main(argv=None) -> int:
     viewer.add_argument("--root", type=Path, default=Path("."))
     viewer.add_argument("--host", default="127.0.0.1")
     viewer.add_argument("--port", type=int, default=8765)
+    workbench = commands.add_parser("studio", help="Serve the authenticated local decision API")
+    workbench.add_argument("--root", type=Path, action="append")
+    workbench.add_argument("--me", default="human:local")
+    workbench.add_argument("--host", default="127.0.0.1")
+    workbench.add_argument("--port", type=int, default=8766)
     args = parser.parse_args(argv)
-    root = args.root.resolve()
     try:
+        if args.command == "studio":
+            from .studio import studio
+            return studio(args.root or [Path.cwd()], me=args.me, host=args.host, port=args.port)
+        root = args.root.resolve()
         if args.command == "init":
             if (root / "state" / "workflow.sqlite3").exists():
                 raise Conflict("State database already exists.")

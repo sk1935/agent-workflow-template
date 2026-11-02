@@ -101,3 +101,7 @@ No original production configuration or operational history is included.
 ```bash
 agent-workflow migrate --root .  # Stop old writers first; backs up v1 before upgrading.
 ```
+
+```bash
+agent-workflow studio --root . --me human:local  # Local human-decision API.
+```

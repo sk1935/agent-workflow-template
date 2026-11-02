@@ -21,6 +21,7 @@
 |---|---|
 | Transactional local task state and ordered history | Implemented in `Store` |
 | Local read-only viewer | Implemented: JSON API and static file serving |
+| Local studio human decisions | Implemented in Store and authenticated API; desktop decision UI still needs integration |
 | Owner-only decisions, request deduplication, requirements revision | Implemented; caller identity is trusted by the reference |
 | Preserved run outputs, digest checks, explicit approval and delivery authorization | Implemented; one output file per run in this small reference |
 | Local execution leases, stale-token rejection, exclusive resource reservation | Implemented; expiry alone never releases a resource |

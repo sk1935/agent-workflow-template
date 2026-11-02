@@ -91,3 +91,7 @@ PowerShell 先执行 `$env:PYTHONPATH = 'src'`，并把 `python3` 换成 `python
 ```bash
 agent-workflow migrate --root .  # 先停旧写进程；先备份 v1 再升级。
 ```
+
+```bash
+agent-workflow studio --root . --me human:local  # 本地人的决策 API。
+```

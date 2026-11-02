@@ -56,3 +56,9 @@ The local reference is standard-library Python. CI checks Python 3.11 and 3.13 o
 Ubuntu. Host-specific services, messaging applications, mobile automation, network
 filesystems, and external runtimes require their own tested deployment instructions.
 No production daemon is installed by these commands.
+
+## Local decision service
+
+`agent-workflow studio` runs a local HTTP decision service, not an autonomous runner.
+It uses only the Python standard library. Keep its host bound to loopback and protect
+the per-launch token. No external model, mail, or messaging connector is installed.
