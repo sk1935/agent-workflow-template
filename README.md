@@ -42,8 +42,9 @@ owner; approval remains an explicit owner action.
 ## Try the local reference
 
 Stop old writers before migrating v1 state; `migrate` holds the write lock while
-a separate read-only connection creates and verifies a backup. Studio is a local
-decision API; its desktop decision UI and notification scheduler are not included.
+a separate read-only connection creates and verifies a backup. Studio serves the
+decision desk in the browser at the printed URL; the desktop shell and its
+notifications are not included yet.
 
 Python 3.11 or newer is required. From this repository, without installing anything:
 

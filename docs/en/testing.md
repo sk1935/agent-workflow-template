@@ -78,7 +78,7 @@ PYTHONPATH=src python3 -m agent_workflow studio --root ./studio-demo --me human:
 
 The seed uses public Store actions and refuses an existing database. It includes all
 eight attention kinds, a confirmed delivery, a running task, and human-owned tasks.
-The decision UI and notification scheduler still need integration. For an end-to-end
+Open the printed URL to exercise the decision desk; the notification scheduler still needs integration. For an end-to-end
 upgrade check, create v1 with the baseline demo, assert the new show command refuses it,
 migrate, inspect both database versions and the backup, then repeat migration as a no-op.
 For studio acceptance, check token/Origin rejection, answer removal, exact outbox SHA-256,

@@ -106,7 +106,7 @@ Blocked-delivery items require an approved task, and retry actions additionally 
 an intact output. Keys bind kind, project, task, and object, so restarting does not
 change their identities. Items sort by kind then time. `allowed` offers human actions
 from the same facts; it is guidance, not permission to bypass Store checks. A busy
-project offers no actions. The notification scheduler and UI are not implemented here.
+project offers no actions. The desktop notification scheduler is not implemented here.
 
 ## Local studio
 
@@ -144,6 +144,26 @@ clients; operational messages go to stderr. The default mode prints the local UR
 It sends retry/hello immediately, checks data_version, file identity/existence, and
 project state every 0.5 seconds, and sends change events plus 15-second ping comments.
 File replacement reopens the polling connection; no read transaction hides new commits.
+
+### Decision desk
+
+Open the printed URL. The page moves the token from the fragment into this tab's session
+storage and removes it from the address; reloading the tab keeps working, a new tab
+needs the printed URL again. A rejected token locks the page until it is reopened.
+
+The left column shows **Needs you** (attention items across all projects) above the task
+list; **New task** creates a task with a folder destination. Selecting an item opens its
+task with action cards in place of the next-step banner: authorize delivery (the dialog
+shows file, revision, checksum, destination, and a preview), answer a question (options
+prefill the answer), approve or request changes on your own task, retry a blocked send,
+check or confirm an unconfirmed send was not sent, log or dismiss feedback, supply input,
+and resume. The `···` menu holds feedback, pause or resume, take over or hand back, and
+cancel. Buttons appear only when `allowed` lists them; a conflict refreshes the task.
+With several roots, the project switcher shows each project's pending count and state;
+a project that needs migration shows an upgrade button (backup first), and a busy
+project is read-only. Live updates come from `/api/events`; there is no polling.
+
+The same page served by `serve` stays read-only: no token, inbox, actions, or settings.
 
 The token-free read-only viewer also serves `/api/projects`, project-scoped task and
 artifact reads, and `/api/events`. It has no attention endpoint, writes, or `allowed`
