@@ -52,7 +52,8 @@ The reference supports wait/pause/cancel between runs. A live worker must first
 stop through its execution adapter. Use `confirm_run_stopped` after a verified stop,
 or `recover_expired` for an expired run with the same stop evidence. Neither
 method kills remote work.
-Cancellation preserves history and files. Resume is a deliberate owner action.
+Cancellation preserves history and files. Resuming waiting_input requires the owner;
+a human can resume a human-paused task using the restoration rules below.
 
 ## Wake-up and human interaction contract
 
@@ -65,10 +66,12 @@ Cancellation preserves history and files. Resume is a deliberate owner action.
 | Follow-up time reached | Manager checks for new replies before deciding to contact someone |
 | Receiver evidence arrived | Reconcile that delivery identity; do not complete a newer revision |
 
-Persistent questions should include `question_id`, `task_id`, originating run and
-requirements revision, the exact choice needed, and open/resolved/superseded state.
-An answer to an obsolete question does not authorize new work. This UI/scheduler
-contract is documented here; it is not implemented by the local demo.
+Questions are persisted with task, optional run, requirements revision, options, and
+open/resolved/superseded state. Only the owner asks or withdraws; only a human answers.
+Answers may be free text and retain both question and current task revisions in history.
+A requirements change does not close questions. Cancellation supersedes open questions.
+Stable request keys deduplicate asking; an identical answer by the same human is a retry.
+These Store operations do not themselves provide a UI or wake-up scheduler.
 
 ## Time and budget
 
@@ -79,3 +82,32 @@ Priority and exclusive resources belong in scheduling; text or file work can run
 in parallel when independent. Respect human-authorized run/spend/time limits.
 The reference enforces submitted-run count only. Deadline, cost, reminder, and
 priority policies require a scheduler adapter.
+
+## Human inputs
+
+A human submits input with a stable request key. It remains received until the owner
+registers it as a requirement or dismisses it with a reason. Registration shares the
+normal requirement rules, including replacement, locks, revision changes, and stale
+work invalidation. Its source is the input identity. If the submitting human already
+owns the task, the same transaction receives and registers the input. Earlier inputs
+and source text remain in history. Cancelled tasks refuse new input and registration;
+legal retries return their existing rows.
+
+## Human ownership and control
+
+A human can explicitly take over or hand back a task, including while a run is active.
+The owner change records both identities and its reason; approval and task status stay
+unchanged. Creation records the actor and original owner for this history.
+Human pause preserves queued work, approval, and queued delivery. No running worker
+may be paused or cancelled without a verified stop. Human pause/cancel also refuses
+any sending/uncertain delivery; reconcile it or confirm it was not sent first. The
+owner-only `set_control` keeps its existing behavior. Resume restores the pre-pause
+state, degrading approved to review without current approval, then review to ready
+without a current completed output. An owner pause without a saved prior state resumes
+to ready. If the pre-pause state was waiting_input, its human owner resumes directly
+to ready; another human restores waiting_input. A retry returns the same row without
+an event when the latest task event is that same actor's pause-to-resume event and its
+result still matches the task state. Resuming waiting_input directly requires ownership.
+Cancellation invalidates queued runs, valid approvals, queued/not-sent deliveries, and
+open questions. Delivered tasks cannot be paused or cancelled. A human can record
+independent evidence that an unresolved send did not happen before retrying it.

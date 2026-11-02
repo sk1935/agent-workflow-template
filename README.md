@@ -41,6 +41,11 @@ owner; approval remains an explicit owner action.
 
 ## Try the local reference
 
+Stop old writers before migrating v1 state; `migrate` holds the write lock while
+a separate read-only connection creates and verifies a backup. Studio serves the
+decision desk in the browser at the printed URL; the desktop shell and its
+notifications are not included yet.
+
 Python 3.11 or newer is required. From this repository, without installing anything:
 
 ```bash
@@ -49,6 +54,8 @@ PYTHONPATH=src python3 -m agent_workflow show TASK-DEMO --root .
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 python3 scripts/check_docs.py
 PYTHONPATH=src python3 -m agent_workflow serve --root .
+PYTHONPATH=src python3 -m agent_workflow studio --root . --me human:local
+PYTHONPATH=src python3 -m agent_workflow migrate --root .
 ```
 
 On PowerShell, set `$env:PYTHONPATH = 'src'` and use `python` in place of `python3`.

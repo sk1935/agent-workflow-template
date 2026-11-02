@@ -18,8 +18,8 @@ import time
 import uuid
 
 
-class Conflict(RuntimeError):
-    """The requested action conflicts with current facts or authorization."""
+from .errors import Conflict
+from .migrations import VERSION, V1_SCHEMA, V2_STATEMENTS, check_version, connect_existing, empty_v0
 
 
 def _now() -> str:
@@ -30,85 +30,100 @@ def _id(prefix: str) -> str:
     return prefix + "-" + uuid.uuid4().hex[:16]
 
 
+def _text(value, name: str, limit: int = 512) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"{name} must be a nonempty string of at most {limit} characters.")
+    return value.strip()
+
+
+def _human(actor):
+    if not isinstance(actor, str) or not actor.startswith("human:"):
+        raise Conflict("This action requires a human actor.")
+
+
 class Store:
     def __init__(self, root: str | Path):
+        self._open_or_initialize(root)
+
+    def _open_or_initialize(self, root, *, initialize_only=False):
         self.root = Path(root).resolve()
-        (self.root / "state").mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.root / "state" / "workflow.sqlite3", timeout=30,
-                                  isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        path = self.root / "state" / "workflow.sqlite3"
+        new = not path.exists()
+        if new:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        else:
+            self.db = connect_existing(self.root)
+        try:
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA foreign_keys=ON")
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0 or initialize_only:
+                self.db.execute("BEGIN IMMEDIATE")
+                # Both the version and absence of tables must be checked under lock.
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                if empty_v0(self.db):
+                    for statement in V1_SCHEMA.split(";"):
+                        if statement.strip() and "PRAGMA user_version" not in statement:
+                            self.db.execute(statement)
+                    for statement in V2_STATEMENTS:
+                        self.db.execute(statement)
+                    self.db.execute(f"PRAGMA user_version={VERSION}")
+                else:
+                    check_version(version, self.root, self.db)
+                    if initialize_only:
+                        raise Conflict("State database already exists.")
+                self.db.execute("COMMIT")
+                self._enable_wal()
+            else:
+                check_version(version, self.root, self.db)
+        except BaseException:
             self.db.close()
-            raise Conflict("Unsupported state version; migrate a backup explicitly.")
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS tasks (
-                id TEXT PRIMARY KEY, owner TEXT NOT NULL, objective TEXT NOT NULL,
-                destination TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL,
-                max_runs INTEGER NOT NULL, next_action TEXT NOT NULL, updated_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS events (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT UNIQUE NOT NULL,
-                task_id TEXT NOT NULL REFERENCES tasks(id), kind TEXT NOT NULL,
-                actor TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS requirements (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                text TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL,
-                revision INTEGER NOT NULL, request_key TEXT UNIQUE NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS runs (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                revision INTEGER NOT NULL, status TEXT NOT NULL, resource TEXT NOT NULL,
-                request_key TEXT UNIQUE NOT NULL, worker TEXT, token TEXT,
-                lease_until REAL, handoff TEXT NOT NULL DEFAULT ''
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS one_live_run ON runs(task_id)
-                WHERE status IN ('queued', 'running');
-            CREATE TABLE IF NOT EXISTS resources (
-                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
-                lease_until REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS artifacts (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                run_id TEXT UNIQUE NOT NULL REFERENCES runs(id), path TEXT NOT NULL,
-                sha256 TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS approvals (
-                id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-                artifact_id TEXT NOT NULL REFERENCES artifacts(id), revision INTEGER NOT NULL,
-                destination TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS deliveries (
-                id TEXT PRIMARY KEY, approval_id TEXT UNIQUE NOT NULL REFERENCES approvals(id),
-                status TEXT NOT NULL, authorized_by TEXT NOT NULL, evidence_id TEXT,
-                received_sha256 TEXT, received_destination TEXT
-            );
-            PRAGMA user_version=1;
-        """)
+            raise
+
+    def _enable_wal(self):
+        # Changing journal mode cannot occur in a transaction and may race another
+        # initializer's reader. SQLite does not always apply busy_timeout to this pragma.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                self.db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     @classmethod
-    def open_readonly(cls, root: str | Path) -> Store:
-        """Open existing state without creating a database or changing its schema."""
-        root = Path(root).resolve()
-        path = root / "state" / "workflow.sqlite3"
-        if not path.is_file():
-            raise Conflict(f"State database not found: {path}. Run agent-workflow demo --root {root} first.")
+    def initialize(cls, root: str | Path) -> Store:
+        """Initialize only absent or empty-v0 state; refuse an already initialized DB."""
         store = cls.__new__(cls)
-        store.root = root
-        store.db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30,
-                                   isolation_level=None)
+        store._open_or_initialize(root, initialize_only=True)
+        return store
+
+    @classmethod
+    def _open(cls, root, *, readonly):
+        store = cls.__new__(cls)
+        store.root = Path(root).resolve()
+        store.db = connect_existing(store.root, readonly=readonly)
         try:
             store.db.row_factory = sqlite3.Row
-            store.db.execute("PRAGMA query_only=ON")
-            if store.db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                raise Conflict("Unsupported state version; migrate a backup explicitly.")
+            store.db.execute("PRAGMA query_only=ON" if readonly else "PRAGMA foreign_keys=ON")
+            check_version(store.db.execute("PRAGMA user_version").fetchone()[0], store.root, store.db)
         except BaseException:
             store.db.close()
             raise
         return store
+
+    @classmethod
+    def open_existing(cls, root: str | Path) -> Store:
+        """Open version 2 for writing without creating missing state."""
+        return cls._open(root, readonly=False)
+
+    @classmethod
+    def open_readonly(cls, root: str | Path) -> Store:
+        """Open existing version 2 without initializing or migrating state."""
+        return cls._open(root, readonly=True)
 
     def close(self) -> None:
         self.db.close()
@@ -123,6 +138,7 @@ class Store:
     def _transaction(self):
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            check_version(self.db.execute("PRAGMA user_version").fetchone()[0], self.root)
             yield
             self.db.execute("COMMIT")
         except BaseException:
@@ -143,16 +159,18 @@ class Store:
         return task
 
     def _event(self, task_id: str, kind: str, actor: str, payload: dict, key=None):
+        key = key or _id("event")
         self.db.execute("INSERT INTO events(event_key,task_id,kind,actor,payload,created_at) "
-                        "VALUES(?,?,?,?,?,?)", (key or _id("event"), task_id, kind, actor,
+                        "VALUES(?,?,?,?,?,?)", (key, task_id, kind, actor,
                                               json.dumps(payload, ensure_ascii=False), _now()))
+        return key
 
     def _status(self, task_id: str, status: str, next_action: str):
         self.db.execute("UPDATE tasks SET status=?,next_action=?,updated_at=? WHERE id=?",
                         (status, next_action, _now(), task_id))
 
     def create_task(self, task_id: str, *, objective: str, owner: str, destination: str,
-                    event_id: str, max_runs: int = 4) -> dict:
+                    event_id: str, max_runs: int = 4, actor: str = "manager") -> dict:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", task_id):
             raise ValueError("Task IDs use 1–64 letters, digits, underscores, or hyphens.")
         if not all(str(x).strip() for x in (objective, owner, destination, event_id)) or max_runs < 1:
@@ -171,11 +189,19 @@ class Store:
             self.db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
                             (task_id, owner, objective, destination, "ready", 0, max_runs,
                              "Owner prepares requirements and an execution request.", _now()))
-            self._event(task_id, "task.created", "manager", {"objective": objective}, "intake:" + event_id)
+            self._event(task_id, "task.created", actor, {"objective": objective, "owner": owner}, "intake:" + event_id)
         return self.task(task_id)
 
     def task(self, task_id: str) -> dict:
         return self._row("tasks", task_id)
+
+    def delivery_context(self, delivery_id: str) -> dict:
+        """Read the exact approval, output, and task bound to a delivery."""
+        delivery = self._row("deliveries", delivery_id)
+        approval = self._row("approvals", delivery["approval_id"])
+        artifact = self._row("artifacts", approval["artifact_id"])
+        return {"delivery": delivery, "approval": approval, "artifact": artifact,
+                "task": self.task(approval["task_id"])}
 
     def list_tasks(self) -> list[dict]:
         """List tasks by last update, including cancelled runs in their usage."""
@@ -198,45 +224,185 @@ class Store:
                              for row in self.db.execute(f"SELECT * FROM {table} WHERE task_id=? ORDER BY rowid", (task_id,))]
         result["deliveries"] = [dict(row) for row in self.db.execute(
             "SELECT d.* FROM deliveries d JOIN approvals a ON a.id=d.approval_id WHERE a.task_id=? ORDER BY d.rowid", (task_id,))]
+        result["questions"] = [self._question(dict(row)) for row in self.db.execute(
+            "SELECT * FROM questions WHERE task_id=? ORDER BY rowid", (task_id,))]
+        result["inputs"] = [dict(row) for row in self.db.execute(
+            "SELECT * FROM inputs WHERE task_id=? ORDER BY rowid", (task_id,))]
         return result
+
+    @staticmethod
+    def _question(row):
+        return {**row, "options": json.loads(row["options"])}
+
+    def ask_question(self, task_id, *, actor, question, options=(), request_key, run_id=None):
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            question = _text(question, "question", 20000)
+            request_key = _text(request_key, "request_key")
+            if not isinstance(options, (list, tuple)):
+                raise ValueError("options must be a list of strings.")
+            options = [_text(option, "option", 20000) for option in options]
+            if len(set(options)) != len(options):
+                raise ValueError("options must be distinct after trimming.")
+            if run_id is not None:
+                run_id = _text(run_id, "run_id")
+                if self._row("runs", run_id)["task_id"] != task_id:
+                    raise Conflict("The run belongs to another task.")
+            old = self.db.execute("SELECT * FROM questions WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                row = self._question(dict(old))
+                if any(row[k] != v for k, v in {"task_id": task_id, "question": question,
+                                                "options": options, "run_id": run_id}.items()):
+                    raise Conflict("The question key was reused with different content.")
+                return row
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot ask a question on a cancelled task.")
+            identity = _id("question")
+            self.db.execute("INSERT INTO questions(id,task_id,revision,run_id,asked_by,question,options,state,request_key,created_at) "
+                            "VALUES(?,?,?,?,?,?,?,'open',?,?)", (identity, task_id, task["revision"], run_id,
+                            actor, question, json.dumps(options, ensure_ascii=False), request_key, _now()))
+            self._event(task_id, "question.asked", actor, {"question_id": identity})
+            return self._question(self._row("questions", identity))
+
+    def answer_question(self, question_id, *, actor, answer):
+        _human(actor)
+        with self._transaction():
+            answer = _text(answer, "answer", 20000)
+            row = self._row("questions", question_id)
+            if row["state"] == "resolved" and (row["answer"], row["answered_by"]) == (answer, actor):
+                return self._question(row)
+            if row["state"] != "open":
+                raise Conflict("The question is no longer open.")
+            task = self.task(row["task_id"])
+            event = self._event(row["task_id"], "question.answered", actor,
+                                {"question_id": question_id, "answer": answer,
+                                 "question_revision": row["revision"], "task_revision": task["revision"]})
+            self.db.execute("UPDATE questions SET state='resolved',answer=?,answered_by=?,answer_event_id=?,answered_at=? WHERE id=?",
+                            (answer, actor, event, _now(), question_id))
+            return self._question(self._row("questions", question_id))
+
+    def withdraw_question(self, question_id, *, actor, reason):
+        with self._transaction():
+            row = self._row("questions", question_id)
+            self._owner(row["task_id"], actor)
+            reason = _text(reason, "reason", 20000)
+            if row["state"] == "superseded":
+                return self._question(row)
+            if row["state"] != "open":
+                raise Conflict("A resolved question cannot be withdrawn.")
+            self.db.execute("UPDATE questions SET state='superseded' WHERE id=?", (question_id,))
+            self._event(row["task_id"], "question.withdrawn", actor, {"question_id": question_id, "reason": reason})
+            return self._question(self._row("questions", question_id))
 
     def add_requirement(self, task_id: str, *, actor: str, text: str, source: str,
                         request_key: str, replaces: str | None = None, locked: bool = False) -> dict:
         if not all(str(x).strip() for x in (text, source, request_key)):
             raise ValueError("A requirement needs text, source, and a stable request key.")
         with self._transaction():
-            task = self._owner(task_id, actor)
-            if task["status"] == "cancelled":
-                raise Conflict("A cancelled task requires a new task identity.")
-            old = self.db.execute("SELECT * FROM requirements WHERE request_key=?", (request_key,)).fetchone()
-            if old:
-                recorded = self.db.execute("SELECT payload FROM events WHERE event_key=?",
-                                           ("requirement:" + request_key,)).fetchone()
-                expected = {"text": text, "source": source, "replaces": replaces, "locked": locked}
-                original = json.loads(recorded[0]) if recorded else {}
-                if old["task_id"] != task_id or any(original.get(k) != v for k, v in expected.items()):
-                    raise Conflict("A requirement key was reused with different content.")
-                return dict(old)
-            if replaces:
-                previous = self._row("requirements", replaces)
-                if previous["task_id"] != task_id or previous["status"] != "active":
-                    raise Conflict("Only an active requirement in this task can be replaced; unlock locked items first.")
-                self.db.execute("UPDATE requirements SET status='replaced' WHERE id=?", (replaces,))
-            revision = task["revision"] + 1
-            req_id = _id("req")
-            self.db.execute("INSERT INTO requirements VALUES(?,?,?,?,?,?,?)",
-                            (req_id, task_id, text, source, "locked" if locked else "active", revision, request_key))
-            self.db.execute("UPDATE tasks SET revision=?,updated_at=? WHERE id=?", (revision, _now(), task_id))
-            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
-            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
-                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
-            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
-            if task["status"] not in ("running", "paused", "waiting_input"):
-                self._status(task_id, "ready", "Owner arranges work for the current requirements.")
-            self._event(task_id, "requirement.added", actor,
-                        {"id": req_id, "revision": revision, "text": text, "source": source,
-                         "replaces": replaces, "locked": locked}, "requirement:" + request_key)
+            return self._add_requirement(task_id, actor=actor, text=text, source=source,
+                                         request_key=request_key, replaces=replaces, locked=locked)
+
+    def _add_requirement(self, task_id, *, actor, text, source, request_key, replaces=None, locked=False):
+        """Requirement mutation inside the caller's single write transaction."""
+        task = self._owner(task_id, actor)
+        if task["status"] == "cancelled":
+            raise Conflict("A cancelled task requires a new task identity.")
+        old = self.db.execute("SELECT * FROM requirements WHERE request_key=?", (request_key,)).fetchone()
+        if old:
+            recorded = self.db.execute("SELECT payload FROM events WHERE event_key=?",
+                                       ("requirement:" + request_key,)).fetchone()
+            expected = {"text": text, "source": source, "replaces": replaces, "locked": locked}
+            original = json.loads(recorded[0]) if recorded else {}
+            if old["task_id"] != task_id or any(original.get(k) != v for k, v in expected.items()):
+                raise Conflict("A requirement key was reused with different content.")
+            return dict(old)
+        if replaces:
+            previous = self._row("requirements", replaces)
+            if previous["task_id"] != task_id or previous["status"] != "active":
+                raise Conflict("Only an active requirement in this task can be replaced; unlock locked items first.")
+            self.db.execute("UPDATE requirements SET status='replaced' WHERE id=?", (replaces,))
+        revision = task["revision"] + 1
+        req_id = _id("req")
+        self.db.execute("INSERT INTO requirements VALUES(?,?,?,?,?,?,?)",
+                        (req_id, task_id, text, source, "locked" if locked else "active", revision, request_key))
+        self.db.execute("UPDATE tasks SET revision=?,updated_at=? WHERE id=?", (revision, _now(), task_id))
+        self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+        self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                        "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+        self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+        if task["status"] not in ("running", "paused", "waiting_input"):
+            self._status(task_id, "ready", "Owner arranges work for the current requirements.")
+        self._event(task_id, "requirement.added", actor,
+                    {"id": req_id, "revision": revision, "text": text, "source": source,
+                     "replaces": replaces, "locked": locked}, "requirement:" + request_key)
         return self._row("requirements", req_id)
+
+    def submit_input(self, task_id, *, actor, text, request_key, source=None):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            text = _text(text, "text", 20000)
+            request_key = _text(request_key, "request_key")
+            source = "studio:" + request_key if source is None else _text(source, "source")
+            old = self.db.execute("SELECT * FROM inputs WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                if (old["task_id"], old["submitted_by"], old["text"]) != (task_id, actor, text):
+                    raise Conflict("The input key was reused with different content or submitter.")
+                return dict(old)
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot submit input to a cancelled task.")
+            identity = _id("input")
+            self.db.execute("INSERT INTO inputs(id,task_id,text,source,submitted_by,status,request_key,created_at) "
+                            "VALUES(?,?,?,?,?,'received',?,?)", (identity, task_id, text, source, actor, request_key, _now()))
+            self._event(task_id, "input.received", actor, {"input_id": identity})
+            if task["owner"] == actor:
+                self._register_input(self._row("inputs", identity), actor=actor, request_key="input:" + identity,
+                                     text=text, replaces=None, locked=False)
+            return self._row("inputs", identity)
+
+    def register_input(self, input_id, *, actor, request_key, text=None, replaces=None, locked=False):
+        with self._transaction():
+            row = self._row("inputs", input_id)
+            self._owner(row["task_id"], actor)
+            request_key = _text(request_key, "request_key")
+            text = row["text"] if text is None else _text(text, "text", 20000)
+            if replaces is not None:
+                replaces = _text(replaces, "replaces")
+            if not isinstance(locked, bool):
+                raise ValueError("locked must be a boolean.")
+            return self._register_input(row, actor=actor, request_key=request_key, text=text,
+                                        replaces=replaces, locked=locked)
+
+    def _register_input(self, row, *, actor, request_key, text, replaces, locked):
+        if row["status"] == "registered":
+            requirement = self._row("requirements", row["requirement_id"])
+            if requirement["request_key"] == request_key:
+                return requirement
+            raise Conflict("The input was registered under another request key.")
+        if row["status"] != "received":
+            raise Conflict("The input is no longer awaiting registration.")
+        requirement = self._add_requirement(row["task_id"], actor=actor, text=text,
+                                            source="input:" + row["id"], request_key=request_key,
+                                            replaces=replaces, locked=locked)
+        self.db.execute("UPDATE inputs SET status='registered',requirement_id=?,resolved_by=?,resolved_at=? WHERE id=?",
+                        (requirement["id"], actor, _now(), row["id"]))
+        self._event(row["task_id"], "input.registered", actor,
+                    {"input_id": row["id"], "requirement_id": requirement["id"]})
+        return requirement
+
+    def dismiss_input(self, input_id, *, actor, reason):
+        with self._transaction():
+            row = self._row("inputs", input_id)
+            self._owner(row["task_id"], actor)
+            reason = _text(reason, "reason", 20000)
+            if row["status"] == "dismissed":
+                return row
+            if row["status"] != "received":
+                raise Conflict("A registered input cannot be dismissed.")
+            self.db.execute("UPDATE inputs SET status='dismissed',resolved_by=?,note=?,resolved_at=? WHERE id=?",
+                            (actor, reason, _now(), input_id))
+            self._event(row["task_id"], "input.dismissed", actor, {"input_id": input_id, "reason": reason})
+            return self._row("inputs", input_id)
 
     def unlock_requirement(self, requirement_id: str, *, actor: str):
         with self._transaction():
@@ -372,12 +538,121 @@ class Store:
                 raise Conflict("Stop and inspect the external worker before changing task control.")
             if task["status"] in ("cancelled", "delivered"):
                 raise Conflict("A terminal task requires a new requirement or a new task identity.")
-            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
-            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
-            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
-                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+            self._invalidate_pending(task_id)
             self._status(task_id, status, reason)
+            if status == "cancelled":
+                self.db.execute("UPDATE questions SET state='superseded' WHERE task_id=? AND state='open'", (task_id,))
             self._event(task_id, "task.control", actor, {"status": status, "reason": reason})
+
+    def _invalidate_pending(self, task_id):
+        self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+        self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+        self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                        "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+
+    def reassign_owner(self, task_id, *, actor, new_owner, reason):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            new_owner = _text(new_owner, "new_owner")
+            reason = _text(reason, "reason", 20000)
+            if new_owner == task["owner"]:
+                return task
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot reassign a cancelled task.")
+            self.db.execute("UPDATE tasks SET owner=?,next_action=?,updated_at=? WHERE id=?",
+                            (new_owner, f"{new_owner} reviews current facts and decides the next step.", _now(), task_id))
+            self._event(task_id, "task.owner_changed", actor,
+                        {"from": task["owner"], "to": new_owner, "reason": reason})
+            return self.task(task_id)
+
+    def _resume_status(self, task):
+        previous = next((e["payload"] for e in reversed(self.history(task["id"]))
+                         if e["kind"] == "task.control" and e["payload"].get("status") == "paused"), {})
+        status = previous.get("from", "ready")
+        if status == "approved" and not self.db.execute(
+                "SELECT 1 FROM approvals WHERE task_id=? AND revision=? AND status='valid'",
+                (task["id"], task["revision"])).fetchone():
+            status = "review"
+        if status == "review" and not self.db.execute(
+                "SELECT 1 FROM artifacts a JOIN runs r ON r.id=a.run_id "
+                "WHERE a.task_id=? AND r.revision=? AND r.status='completed'",
+                (task["id"], task["revision"])).fetchone():
+            status = "ready"
+        return status
+
+    def human_control(self, task_id, *, actor, status, reason):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            if status not in ("paused", "ready", "cancelled"):
+                raise ValueError("Choose paused, ready, or cancelled.")
+            reason = _text(reason, "reason", 20000)
+            if status in ("paused", "cancelled") and self.db.execute(
+                    "SELECT 1 FROM deliveries d JOIN approvals a ON a.id=d.approval_id "
+                    "WHERE a.task_id=? AND d.status IN ('sending','uncertain')", (task_id,)).fetchone():
+                raise Conflict("A send is unresolved; reconcile it or confirm it was not sent first.")
+            if status == "ready" and task["status"] != "paused":
+                # A non-owner may restore paused -> waiting_input. Only that actor's
+                # immediately preceding resume permits this retry; later facts do not.
+                history = self.history(task_id)
+                latest = history[-1] if history else None
+                if (latest and latest["kind"] == "task.control" and latest["actor"] == actor
+                        and latest["payload"].get("from") == "paused"
+                        and latest["payload"].get("status") == task["status"]):
+                    return task
+            if status == "ready" and task["status"] == "waiting_input":
+                self._owner(task_id, actor)
+            if task["status"] == status:
+                return task
+            payload = {"status": status, "reason": reason}
+            if status in ("paused", "cancelled"):
+                if task["status"] in ("cancelled", "delivered"):
+                    raise Conflict("A terminal task cannot be paused or cancelled.")
+                if self.db.execute("SELECT 1 FROM runs WHERE task_id=? AND status='running'", (task_id,)).fetchone():
+                    raise Conflict("Stop and inspect the external worker before changing task control.")
+                if status == "paused":
+                    payload["from"] = task["status"]
+                else:
+                    self._invalidate_pending(task_id)
+                    self.db.execute("UPDATE questions SET state='superseded' WHERE task_id=? AND state='open'", (task_id,))
+                next_action = reason
+            else:
+                if task["status"] not in ("paused", "waiting_input"):
+                    raise Conflict("Only paused or waiting-input tasks can resume.")
+                status = self._resume_status(task) if task["status"] == "paused" else "ready"
+                if status == "waiting_input" and actor == task["owner"]:
+                    status = "ready"
+                payload["from"] = task["status"]
+                payload["status"] = status
+                next_action = {
+                    "ready": "Owner arranges work for the current requirements.",
+                    "review": "Owner checks the actual output against current requirements.",
+                    "approved": "Human authorizes delivery of this exact version.",
+                }.get(status)
+                if next_action is None:
+                    next_action = next((e["payload"]["reason"] for e in reversed(self.history(task_id))
+                                        if e["kind"] == "task.control" and e["payload"].get("status") == status), reason)
+            self._status(task_id, status, next_action)
+            self._event(task_id, "task.control", actor, payload)
+            return self.task(task_id)
+
+    def confirm_not_sent(self, delivery_id, *, actor, evidence):
+        _human(actor)
+        with self._transaction():
+            delivery = self._row("deliveries", delivery_id)
+            # Studio appends bounded candidate observations to a <= 20000-char reason.
+            evidence = _text(evidence, "evidence", 20200)
+            if delivery["status"] == "not_sent":
+                return delivery
+            if delivery["status"] not in ("sending", "uncertain"):
+                raise Conflict("Only an unresolved send can be confirmed not sent.")
+            approval = self._row("approvals", delivery["approval_id"])
+            evidence_id = actor + ":" + evidence
+            self.db.execute("UPDATE deliveries SET status='not_sent',evidence_id=? WHERE id=?", (evidence_id, delivery_id))
+            self._event(approval["task_id"], "delivery.result", actor,
+                        {"id": delivery_id, "outcome": "not_sent", "evidence_id": evidence_id, "confirmed_by": actor})
+            return self._row("deliveries", delivery_id)
 
     def _check_artifact(self, artifact: dict):
         path = (self.root / artifact["path"]).resolve()

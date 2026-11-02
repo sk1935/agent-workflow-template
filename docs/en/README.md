@@ -21,15 +21,16 @@
 |---|---|
 | Transactional local task state and ordered history | Implemented in `Store` |
 | Local read-only viewer | Implemented: JSON API and static file serving |
+| Local studio human decisions | Implemented in Store and authenticated API; desktop decision UI still needs integration |
 | Owner-only decisions, request deduplication, requirements revision | Implemented; caller identity is trusted by the reference |
 | Preserved run outputs, digest checks, explicit approval and delivery authorization | Implemented; one output file per run in this small reference |
 | Local execution leases, stale-token rejection, exclusive resource reservation | Implemented; expiry alone never releases a resource |
 | Reopen persisted work, interrupted-run recovery, pause/wait/cancel between runs | Implemented |
-| Uncertain send, matching receiver evidence, old-receipt isolation | Implemented with a simulated local channel |
+| Local folder delivery, uncertain send, matching receiver evidence, old-receipt isolation | Implemented; hard-link publication without overwriting existing files |
 | Human-like communication rules and paired examples | Bilingual manuals and human-review fixtures |
 | Autonomous manager/owner/worker model calls | Interface and manuals; adapter required |
 | Channel authentication, reply correlation, reply outlet | Architecture contract; adapter required |
-| Durable human question/answer UI, reminder scheduler | Architecture contract; adapter required |
+| Questions, answers, and human inputs | Implemented in Store and studio API; UI and reminder scheduler still require adapters |
 | Phone UI, file receiving, remote desktop, remote worker termination | Architecture contract; adapter required |
 | Provider quota checks, account failover, spend/deadline enforcement | Architecture contract; adapter required; local run-count limit implemented |
 | Model session renewal, manual-diff injection, cost telemetry | Architecture contract; adapter required |

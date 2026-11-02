@@ -23,12 +23,14 @@ Windows 使用 `.venv\Scripts\python.exe` 和 `.venv\Scripts\agent-workflow.exe`
 
 | `--root` 下的位置 | 内容 |
 |---|---|
-| `state/workflow.sqlite3` | 任务、要求、执行、批准、发送和有序事件 |
+| `state/workflow.sqlite3` | 任务、要求、执行、批准、交付、问题、输入和有序事件 |
+| `state/backups/` | 已验证的迁移前状态备份 |
+| `state/studio.lock` | studio 项目所有权锁 |
 | `workspace/<task>/outputs/<run>/` | 每轮保留的成果 |
 | `workspace/<task>/receiver/` | 本地演示的接收文件 |
 
 这些是 Git 忽略的私人运行文件。关闭再打开 `Store`，任务身份与事实仍在。
-CLI 用于本地演示和查看，不是常驻服务、调度器或完整任务管理界面。
+CLI 提供本地演示、查看和显式迁移；studio 增加本地人的决策 API，不是自主运行器或调度器。
 
 ## 逐步接真实环境
 
@@ -47,3 +49,9 @@ CLI 用于本地演示和查看，不是常驻服务、调度器或完整任务�
 本地参考代码使用 Python 标准库。CI 在 Ubuntu 的 Python 3.11 和 3.13 上验证。
 系统服务、消息软件、手机自动化、网络文件系统和外部模型运行器需要各自实测的部署说明。
 上述命令不安装生产常驻服务。
+
+## 本地决策服务
+
+`agent-workflow studio` 运行本地 HTTP 决策服务，不是自主运行器。仅使用 Python 标准库，保持回环绑定并保护每次启动的 token。不会安装外部模型、邮件或消息连接器。
+
+studio 使用 POSIX flock，本轮支持 macOS/Linux。核心演示和查看器与未来 Windows studio 锁适配分开。

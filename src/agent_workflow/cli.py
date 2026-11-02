@@ -7,6 +7,7 @@ import sys
 
 from .store import Conflict, Store
 from .viewer import serve
+from .migrations import migrate
 
 
 MESSAGES = {
@@ -94,6 +95,10 @@ def main(argv=None) -> int:
     run = commands.add_parser("demo", help="Run fictional local work; no external calls")
     run.add_argument("--root", type=Path, default=Path("."))
     run.add_argument("--language", choices=MESSAGES, default="en")
+    for name, help_text in (("init", "Initialize empty version 2 state"),
+                            ("migrate", "Back up and explicitly upgrade existing state")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--root", type=Path, default=Path("."))
     show = commands.add_parser("show", help="Show durable task facts")
     show.add_argument("task_id")
     show.add_argument("--root", type=Path, default=Path("."))
@@ -101,9 +106,27 @@ def main(argv=None) -> int:
     viewer.add_argument("--root", type=Path, default=Path("."))
     viewer.add_argument("--host", default="127.0.0.1")
     viewer.add_argument("--port", type=int, default=8765)
+    workbench = commands.add_parser("studio", help="Serve the authenticated local decision API")
+    workbench.add_argument("--root", type=Path, action="append")
+    workbench.add_argument("--me", default="human:local")
+    workbench.add_argument("--host", default="127.0.0.1")
+    workbench.add_argument("--port", type=int, default=8766)
+    workbench.add_argument("--handshake", action="store_true")
     args = parser.parse_args(argv)
-    root = args.root.resolve()
     try:
+        if args.command == "studio":
+            from .studio import studio
+            return studio(args.root or [Path.cwd()], me=args.me, host=args.host, port=args.port,
+                          handshake=args.handshake)
+        root = args.root.resolve()
+        if args.command == "init":
+            with Store.initialize(root):
+                pass
+            print(root / "state" / "workflow.sqlite3")
+            return 0
+        if args.command == "migrate":
+            print(json.dumps(migrate(root)))
+            return 0
         if args.command == "demo":
             return demo(root, args.language)
         if args.command == "serve":

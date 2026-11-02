@@ -72,15 +72,22 @@ automatic reload. These runtime mechanisms are specified, not implemented here.
 
 ## Backup and upgrades
 
-Back up the state database with SQLite's backup API and copy the workspace while
-writers are stopped. Copying a live SQLite file without its transaction state may
-produce an inconsistent backup. Preserve original identities when restoring.
-Test restoration in another root before resuming real actions.
-
-Storage version 1 is enforced; unknown versions fail visibly. There is no automatic
-migration. Export or migrate a backup explicitly when changing contracts. Version
-role manuals and keep English/Chinese tracks aligned. Retention policies may remove
-old working material only after human policy and unresolved obligations allow it.
+Storage version 2 is enforced. New roots can be initialized with
+`agent-workflow init --root <root>`. Existing v1 state is refused with an explicit
+`agent-workflow migrate --root <root>` instruction; opening never upgrades it.
+A version-0 file with no tables can be initialized by `Store(root)` or `init`; both
+recheck under a write lock. Existing-only opens and migrate instead point to `init`.
+Version 0 with any table remains unsupported, and init refuses initialized databases.
+Stop old writer processes before migration: old code checks the version only on open.
+The migration holds a write lock throughout. Before any writes, a separate read-only
+connection backs up the committed v1 database with SQLite's backup API. The backup is
+validated for integrity, version, and table counts before the locked connection upgrades.
+Backups are named `state/backups/workflow-v1-<UTC timestamp>.sqlite3`; collisions get a
+numeric suffix, never an overwrite. Failure rolls back and removes the incomplete backup.
+Version 2 migration is a no-op. Unknown versions remain refused. The workspace is not
+changed; copy it separately while writers are stopped. Test restoration in another root.
+Role manuals stay versioned and bilingual. Retention requires human policy and resolved
+obligations.
 
 ## Budgets and observability
 
@@ -89,3 +96,77 @@ count. Real deployments additionally track authorized spend, elapsed time, activ
 resource use, quota query outcomes, and due times. Surface facts to the responsible
 role; ordinary recovery logs do not need to become notifications. Keep credentials
 and private message text out of shared diagnostics.
+
+## Derived attention
+
+`attention` computes authorization, questions, owner review, blocked/unresolved delivery,
+received inputs, waiting-input gaps, and pauses from persisted facts. Cancelled tasks
+produce only `check_delivery` items for unresolved sends; all other kinds are suppressed.
+Blocked-delivery items require an approved task, and retry actions additionally require
+an intact output. Keys bind kind, project, task, and object, so restarting does not
+change their identities. Items sort by kind then time. `allowed` offers human actions
+from the same facts; it is guidance, not permission to bypass Store checks. A busy
+project offers no actions. The desktop notification scheduler is not implemented here.
+
+## Local studio
+
+Start `agent-workflow studio --root <project> --me human:local`. Repeat `--root` for
+multiple projects. Without a root it uses the current directory. The default address
+is `127.0.0.1:8766`; keep the binding local. `--host` and `--port` choose the binding.
+The printed URL contains a fresh token in its fragment. Treat it as a local secret.
+All `/api/*` requests require `X-Engine-Token`. Static files do not require a token.
+POST requires JSON, a Content-Length, and at most 256 KB. If Origin is present it must
+be `http://127.0.0.1:<port>` or `http://localhost:<port>`. No CORS headers are returned.
+Host validation follows the viewer whitelist. Request URLs are not logged.
+Studio and the viewer reject relative paths, repeated or encoded slash separators,
+and empty path segments. Authentication and routing share the validated path segments.
+`--me` is the human identity for every write; identity assertions in bodies are ignored.
+The API supports new tasks, answers, inputs, ownership, human control, approval,
+explicit folder-delivery authorization, reconciliation, and migration. It never creates
+missing project state. Project status is rechecked on each request. Read requests use
+separate read-only connections; writes use existing-state connections. UI clients
+should honor available actions, then handle conflicts from the authoritative Store.
+Reposting an already authorized delivery reconciles an unresolved send or returns its
+confirmed row; it does not resend or create another authorization.
+
+### Project locks and lifecycle
+
+Studio holds `state/studio.lock` with a nonblocking exclusive POSIX flock for each
+project. Another studio can read a busy project but every write returns 409 busy.
+The lock implementation is isolated for a future Windows port; Windows studio is not
+claimed supported yet. Ready projects owned at startup reconcile unresolved folder
+sends once and report results to stderr. Missing databases are never initialized.
+
+`--handshake --port 0` prints exactly one flushed JSON line with `port` and `token`.
+Closing stdin or sending SIGTERM stops the service, including active SSE and slow
+clients; operational messages go to stderr. The default mode prints the local URL.
+`GET /api/events` accepts a token header, or a token query parameter only on this route.
+It sends retry/hello immediately, checks data_version, file identity/existence, and
+project state every 0.5 seconds, and sends change events plus 15-second ping comments.
+File replacement reopens the polling connection; no read transaction hides new commits.
+
+### Decision desk
+
+Open the printed URL. The page moves the token from the fragment into this tab's session
+storage and removes it from the address; reloading the tab keeps working, a new tab
+needs the printed URL again. A rejected token locks the page until it is reopened.
+
+![Decision desk: authorizing a delivery](../images/studio/authorize-light.webp)
+
+The left column shows **Needs you** (attention items across all projects) above the task
+list; **New task** creates a task with a folder destination. Selecting an item opens its
+task with action cards in place of the next-step banner: authorize delivery (the dialog
+shows file, revision, checksum, destination, and a preview), answer a question (options
+prefill the answer), approve or request changes on your own task, retry a blocked send,
+check or confirm an unconfirmed send was not sent, log or dismiss feedback, supply input,
+and resume. The `···` menu holds feedback, pause or resume, take over or hand back, and
+cancel. Buttons appear only when `allowed` lists them; a conflict refreshes the task.
+With several roots, the project switcher shows each project's pending count and state;
+a project that needs migration shows an upgrade button (backup first), and a busy
+project is read-only. Live updates come from `/api/events`; there is no polling.
+
+The same page served by `serve` stays read-only: no token, inbox, actions, or settings.
+
+The token-free read-only viewer also serves `/api/projects`, project-scoped task and
+artifact reads, and `/api/events`. It has no attention endpoint, writes, or `allowed`
+field. Its original routes, meta fields, and error shapes remain unchanged.
