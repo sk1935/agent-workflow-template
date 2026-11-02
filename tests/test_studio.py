@@ -182,13 +182,22 @@ class StudioTests(StoreCase):
         self.post(suffix + '/retry', {}, 409)
 
     def test_busy_reads_with_empty_allowed_and_writes_conflict(self):
-        self.project.busy = True
-        self.assertEqual(200, self.request('GET', self.base + '/tasks')[0])
-        code, snap = self.request('GET', self.task_url)
-        self.assertEqual(200, code)
-        self.assertTrue(all(not x for x in snap['allowed'].values()))
-        self.assertEqual('busy', self.post('/inputs', {'text': 'x', 'request_key': 'i'}, 409)['code'])
-        self.assertEqual(200, self.request('GET', '/api/attention')[0])
+        second = StudioServer([self.root], me=self.me, port=0)
+        thread = threading.Thread(target=second.serve_forever, kwargs={'poll_interval': 0.01})
+        thread.start()
+        try:
+            with patch.object(self, 'server', second):
+                self.assertEqual(200, self.request('GET', self.base + '/tasks')[0])
+                code, snap = self.request('GET', self.task_url)
+                self.assertEqual(200, code)
+                self.assertTrue(all(not x for x in snap['allowed'].values()))
+                self.assertEqual('busy', self.post('/inputs', {'text': 'x', 'request_key': 'i'}, 409)['code'])
+                self.assertEqual(200, self.request('GET', '/api/attention')[0])
+
+        finally:
+            second.shutdown()
+            second.server_close()
+            thread.join(5)
 
     def test_migrate_live_project_states_and_missing_root(self):
         oldroot = self.root / 'old'

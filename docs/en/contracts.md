@@ -52,3 +52,10 @@ each session or run. Validate incoming contracts before invoking state mutations
 Migrate stored state explicitly from a backup. Unknown versions stop processing
 instead of silently resetting task identity. The reference currently supports
 storage version 2. Version 1 requires the explicit, backup-first `migrate` command.
+
+Studio JSON errors contain `error` and `code`. Project IDs combine a normalized root
+name and six SHA-1 characters of its real path. Bodies cannot assert the caller identity.
+A task snapshot adds questions and inputs; studio alone adds derived `allowed` actions.
+The read-only viewer keeps its original routes and error/meta shapes. Its new project
+routes and SSE are token-free and cannot mutate state. SSE only signals refreshes;
+it does not deliver a durable event log or authorize work.

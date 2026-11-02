@@ -111,11 +111,13 @@ def main(argv=None) -> int:
     workbench.add_argument("--me", default="human:local")
     workbench.add_argument("--host", default="127.0.0.1")
     workbench.add_argument("--port", type=int, default=8766)
+    workbench.add_argument("--handshake", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "studio":
             from .studio import studio
-            return studio(args.root or [Path.cwd()], me=args.me, host=args.host, port=args.port)
+            return studio(args.root or [Path.cwd()], me=args.me, host=args.host, port=args.port,
+                          handshake=args.handshake)
         root = args.root.resolve()
         if args.command == "init":
             if (root / "state" / "workflow.sqlite3").exists():

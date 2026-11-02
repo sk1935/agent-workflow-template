@@ -2,9 +2,11 @@
 
 from contextlib import closing
 import hashlib
+import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 
 from .errors import Conflict
 from .migrations import connect_existing
@@ -16,16 +18,64 @@ def project_id(root):
     return slug + '-' + hashlib.sha1(str(root).encode('utf-8')).hexdigest()[:6]
 
 
+def acquire_project_lock(root):
+    """Platform seam for studio's lifetime lock (POSIX; replace for Windows)."""
+    import fcntl
+    descriptor = None
+    try:
+        descriptor = os.open(Path(root) / 'state' / 'studio.lock',
+                             os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return descriptor
+    except OSError:
+        if descriptor is not None:
+            os.close(descriptor)
+        return None
+
+
 class Project:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.id = project_id(self.root)
         self.busy = False
+        self.exclusive = False
+        self._lock = None
+        self._guard = threading.RLock()
+        self._closed = False
+
+    def _refresh_lock(self):
+        with self._guard:
+            if not self.exclusive:
+                return
+            if self._closed:
+                self.busy = True
+                return
+            if self._lock is not None:
+                try:
+                    path = (self.root / 'state' / 'studio.lock').stat()
+                    held = os.fstat(self._lock)
+                    if (path.st_dev, path.st_ino) == (held.st_dev, held.st_ino):
+                        self.busy = False
+                        return
+                except OSError:
+                    pass
+                os.close(self._lock)
+            self._lock = acquire_project_lock(self.root)
+            self.busy = self._lock is None
+
+    def close(self):
+        with self._guard:
+            self._closed = True
+            if self._lock is not None:
+                os.close(self._lock)
+                self._lock = None
 
     def state(self):
+        self._refresh_lock()
         version, error = None, None
         try:
             with closing(connect_existing(self.root, readonly=True)) as db:
+                db.execute('PRAGMA busy_timeout=100')
                 version = db.execute('PRAGMA user_version').fetchone()[0]
             if version not in (1, 2):
                 raise Conflict('Unsupported state version.')

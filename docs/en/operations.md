@@ -121,3 +121,23 @@ separate read-only connections; writes use existing-state connections. UI client
 should honor available actions, then handle conflicts from the authoritative Store.
 Reposting an already authorized delivery reconciles an unresolved send or returns its
 confirmed row; it does not resend or create another authorization.
+
+### Project locks and lifecycle
+
+Studio holds `state/studio.lock` with a nonblocking exclusive POSIX flock for each
+project. Another studio can read a busy project but every write returns 409 busy.
+The lock implementation is isolated for a future Windows port; Windows studio is not
+claimed supported yet. Ready projects owned at startup reconcile unresolved folder
+sends once and report results to stderr. Missing databases are never initialized.
+
+`--handshake --port 0` prints exactly one flushed JSON line with `port` and `token`.
+Closing stdin or sending SIGTERM stops the service, including active SSE and slow
+clients; operational messages go to stderr. The default mode prints the local URL.
+`GET /api/events` accepts a token header, or a token query parameter only on this route.
+It sends retry/hello immediately, checks data_version, file identity/existence, and
+project state every 0.5 seconds, and sends change events plus 15-second ping comments.
+File replacement reopens the polling connection; no read transaction hides new commits.
+
+The token-free read-only viewer also serves `/api/projects`, project-scoped task and
+artifact reads, and `/api/events`. It has no attention endpoint, writes, or `allowed`
+field. Its original routes, meta fields, and error shapes remain unchanged.

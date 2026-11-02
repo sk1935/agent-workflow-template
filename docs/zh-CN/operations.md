@@ -93,3 +93,18 @@ API 支持新任务、回答、输入、负责人、人的控制、批准、明�
 每次请求重新判断项目状态；读请求单独打开只读连接，写请求只打开已有库。
 界面应参考可用操作，并处理 Store 最终裁决返回的冲突。
 重复提交已授权交付时只核对未决发送或返回确认记录，不重发、不重复授权。
+
+### 项目锁与生命周期
+
+studio 对每个项目的 `state/studio.lock` 持有非阻塞 POSIX 独占锁。其他 studio 可以读 busy 项目，但所有写请求返回 409 busy。
+锁实现独立封装，留待 Windows 适配；尚不宣称支持 Windows studio。
+启动时对已持锁的 ready 项目核对一次文件夹未决交付，结果写 stderr，不初始化缺失数据库。
+
+`--handshake --port 0` 只打印并刷新一行含 `port` 和 `token` 的 JSON。
+关闭 stdin 或发送 SIGTERM 会停止服务，含活跃 SSE 和慢客户端；运行消息走 stderr。默认模式打印本地地址。
+`GET /api/events` 接受 token 请求头，只有这个路由也接受查询参数 token。
+连接后立即发 retry/hello，每 0.5 秒检查 data_version、数据库文件身份和存在性、项目状态，发送 change 事件，每 15 秒发 ping 注释。
+文件替换后重开轮询连接，不开读取事务，以免隐藏新提交。
+
+无需 token 的只读查看器也提供 `/api/projects`、按项目的任务与成果读取，以及 `/api/events`。
+它没有 attention 接口、写操作或 `allowed` 字段；原有路由、meta 字段和错误形状保持不变。

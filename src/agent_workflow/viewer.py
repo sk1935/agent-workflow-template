@@ -12,6 +12,8 @@ import tomllib
 from urllib.parse import unquote, urlsplit
 
 from .store import Conflict, Store
+from .projects import projects_for
+from .events import EventHub
 
 
 WEB_ROOT = Path(__file__).resolve().with_name("web")
@@ -69,10 +71,26 @@ class ViewerServer(ThreadingHTTPServer):
             pass
         self.version = _version()
         self.allowed_hosts = {"127.0.0.1", "localhost", "::1", host.strip("[]").lower()}
+        self.projects = projects_for([self.root])
+        self.event_hub = None
         super().__init__((host, port), ViewerHandler)
+        try:
+            self.event_hub = EventHub(self.projects)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def server_close(self):
+        if self.event_hub is not None:
+            self.event_hub.close()
+        super().server_close()
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        if getattr(self, "path", "").split("?", 1)[0] != "/api/events":
+            super().log_message(format, *args)
+
     def _reply(self, status: int, body: bytes, content_type: str):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -80,7 +98,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if status == 405:
-            self.send_header("Allow", "GET, HEAD")
+            self.send_header("Allow", getattr(self, "allowed_methods", "GET, HEAD"))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -111,11 +129,25 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self.send_error(403, "Host not allowed")
             return
         try:
+            path = unquote(urlsplit(self.path).path, errors="strict")
+            if "\x00" in path or "\\" in path or ".." in path.split("/"):
+                raise FileNotFoundError
+            if path == "/api/events":
+                if self.command == "HEAD":
+                    self._reply(200, b"", "text/event-stream")
+                else:
+                    self.server.event_hub.stream(self)
+                return
+            if path == "/api/projects":
+                self._json(200, {"projects": [p.state() for p in self.server.projects.values()]})
+                return
+            if path.startswith("/api/projects/"):
+                parts = path.strip("/").split("/")
+                if len(parts) < 4 or parts[2] not in self.server.projects or parts[3] != "tasks":
+                    raise FileNotFoundError
+                path = "/api/" + "/".join(parts[3:])
             with Store.open_readonly(self.server.root) as store:
                 store.db.execute("BEGIN")
-                path = unquote(urlsplit(self.path).path, errors="strict")
-                if "\x00" in path or "\\" in path or ".." in path.split("/"):
-                    raise FileNotFoundError
                 if path == "/api/meta":
                     self._json(200, {"root": str(store.root), "version": self.server.version})
                 elif path == "/api/tasks":

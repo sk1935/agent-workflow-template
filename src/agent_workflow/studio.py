@@ -8,13 +8,18 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
+import socket
 import sqlite3
+import sys
+import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .attention import allowed, attention, running_runs, sort_key
 from .channels import channel_for, project_lock
 from .channels.folder import candidates
 from .errors import Conflict
+from .events import EventHub
 from .migrations import migrate
 from .projects import projects_for, snapshot_payload
 from .store import Store
@@ -84,10 +89,66 @@ class StudioServer(ThreadingHTTPServer):
         self.projects = projects_for(roots)
         self.version = _version()
         self.allowed_hosts = {'127.0.0.1', 'localhost', '::1', host.strip('[]').lower()}
+        self._connections = set()
+        self._connections_guard = threading.Lock()
+        self.event_hub = None
         super().__init__((host, port), StudioHandler)
+        try:
+            for project in self.projects.values():
+                project.exclusive = True
+                if project.state()['state'] == 'ready':
+                    self._reconcile_startup(project)
+            self.event_hub = EventHub(self.projects)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def _reconcile_startup(self, project):
+        with Store.open_existing(project.root) as store:
+            rows = list(store.db.execute("SELECT d.id,a.destination FROM deliveries d "
+                                         "JOIN approvals a ON a.id=d.approval_id WHERE d.status IN ('sending','uncertain')"))
+            for row in rows:
+                channel = channel_for(row['destination'])
+                if channel:
+                    try:
+                        result = channel.reconcile(store, row['id'])
+                        print(f"Studio reconcile {project.id} {row['id']}: {result['status']}", file=sys.stderr)
+                    except Exception as exc:
+                        print(f"Studio reconcile {project.id} {row['id']}: {type(exc).__name__}", file=sys.stderr)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        with self._connections_guard:
+            self._connections.add(connection)
+        return connection, address
+
+    def close_request(self, request):
+        with self._connections_guard:
+            self._connections.discard(request)
+        super().close_request(request)
+
+    def handle_error(self, request, client_address):
+        print('Studio request failed.', file=sys.stderr)
+
+    def server_close(self):
+        if self.event_hub is not None:
+            self.event_hub.close()
+        with self._connections_guard:
+            connections = list(self._connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            connection.close()
+        super().server_close()
+        for project in self.projects.values():
+            project.close()
 
 
 class StudioHandler(ViewerHandler):
+    allowed_methods = 'GET, POST'
+
     def setup(self):
         super().setup()
         self.connection.settimeout(10)
@@ -154,6 +215,8 @@ class StudioHandler(ViewerHandler):
                 self._json(200, self._write(path, body))
             elif not is_api:
                 self._static(path)
+            elif path == '/api/events':
+                self.server.event_hub.stream(self)
             else:
                 self._json(200, self._read(path))
         except APIError as exc:
@@ -322,11 +385,30 @@ class StudioHandler(ViewerHandler):
         _not_found()
 
 
-def studio(roots, *, me='human:local', host='127.0.0.1', port=8766):
+def studio(roots, *, me='human:local', host='127.0.0.1', port=8766, handshake=False):
     with StudioServer(roots, me=me, host=host, port=port) as server:
-        print(f'Local studio: http://127.0.0.1:{server.server_port}/#token={server.token}', flush=True)
+        stopped = threading.Event()
+        old_handler = signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        if handshake:
+            def watch_stdin():
+                try:
+                    # Raw fd reads avoid a buffered-stdin lock during SIGTERM shutdown.
+                    while os.read(sys.stdin.fileno(), 4096):
+                        pass
+                finally:
+                    stopped.set()
+            threading.Thread(target=watch_stdin, daemon=True).start()
+            print(json.dumps({'port': server.server_port, 'token': server.token}), flush=True)
+        else:
+            print(f'Local studio: http://127.0.0.1:{server.server_port}/#token={server.token}', flush=True)
         try:
-            server.serve_forever(poll_interval=0.1)
+            stopped.wait()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.shutdown()
+            thread.join(timeout=0.2)
+            signal.signal(signal.SIGTERM, old_handler)
     return 0
