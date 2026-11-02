@@ -29,7 +29,7 @@
 | Human-like communication rules and paired examples | Bilingual manuals and human-review fixtures |
 | Autonomous manager/owner/worker model calls | Interface and manuals; adapter required |
 | Channel authentication, reply correlation, reply outlet | Architecture contract; adapter required |
-| Durable human question/answer UI, reminder scheduler | Architecture contract; adapter required |
+| Questions, answers, and human inputs | Implemented in Store; UI and reminder scheduler still require adapters |
 | Phone UI, file receiving, remote desktop, remote worker termination | Architecture contract; adapter required |
 | Provider quota checks, account failover, spend/deadline enforcement | Architecture contract; adapter required; local run-count limit implemented |
 | Model session renewal, manual-diff injection, cost telemetry | Architecture contract; adapter required |

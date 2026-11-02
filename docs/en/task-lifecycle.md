@@ -81,3 +81,13 @@ Priority and exclusive resources belong in scheduling; text or file work can run
 in parallel when independent. Respect human-authorized run/spend/time limits.
 The reference enforces submitted-run count only. Deadline, cost, reminder, and
 priority policies require a scheduler adapter.
+
+## Human inputs
+
+A human submits input with a stable request key. It remains received until the owner
+registers it as a requirement or dismisses it with a reason. Registration shares the
+normal requirement rules, including replacement, locks, revision changes, and stale
+work invalidation. Its source is the input identity. If the submitting human already
+owns the task, the same transaction receives and registers the input. Earlier inputs
+and source text remain in history. Cancelled tasks refuse new input and registration;
+legal retries return their existing rows.

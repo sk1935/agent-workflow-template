@@ -266,38 +266,110 @@ class Store:
         if not all(str(x).strip() for x in (text, source, request_key)):
             raise ValueError("A requirement needs text, source, and a stable request key.")
         with self._transaction():
-            task = self._owner(task_id, actor)
-            if task["status"] == "cancelled":
-                raise Conflict("A cancelled task requires a new task identity.")
-            old = self.db.execute("SELECT * FROM requirements WHERE request_key=?", (request_key,)).fetchone()
-            if old:
-                recorded = self.db.execute("SELECT payload FROM events WHERE event_key=?",
-                                           ("requirement:" + request_key,)).fetchone()
-                expected = {"text": text, "source": source, "replaces": replaces, "locked": locked}
-                original = json.loads(recorded[0]) if recorded else {}
-                if old["task_id"] != task_id or any(original.get(k) != v for k, v in expected.items()):
-                    raise Conflict("A requirement key was reused with different content.")
-                return dict(old)
-            if replaces:
-                previous = self._row("requirements", replaces)
-                if previous["task_id"] != task_id or previous["status"] != "active":
-                    raise Conflict("Only an active requirement in this task can be replaced; unlock locked items first.")
-                self.db.execute("UPDATE requirements SET status='replaced' WHERE id=?", (replaces,))
-            revision = task["revision"] + 1
-            req_id = _id("req")
-            self.db.execute("INSERT INTO requirements VALUES(?,?,?,?,?,?,?)",
-                            (req_id, task_id, text, source, "locked" if locked else "active", revision, request_key))
-            self.db.execute("UPDATE tasks SET revision=?,updated_at=? WHERE id=?", (revision, _now(), task_id))
-            self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
-            self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
-                            "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
-            self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
-            if task["status"] not in ("running", "paused", "waiting_input"):
-                self._status(task_id, "ready", "Owner arranges work for the current requirements.")
-            self._event(task_id, "requirement.added", actor,
-                        {"id": req_id, "revision": revision, "text": text, "source": source,
-                         "replaces": replaces, "locked": locked}, "requirement:" + request_key)
+            return self._add_requirement(task_id, actor=actor, text=text, source=source,
+                                         request_key=request_key, replaces=replaces, locked=locked)
+
+    def _add_requirement(self, task_id, *, actor, text, source, request_key, replaces=None, locked=False):
+        """Requirement mutation inside the caller's single write transaction."""
+        task = self._owner(task_id, actor)
+        if task["status"] == "cancelled":
+            raise Conflict("A cancelled task requires a new task identity.")
+        old = self.db.execute("SELECT * FROM requirements WHERE request_key=?", (request_key,)).fetchone()
+        if old:
+            recorded = self.db.execute("SELECT payload FROM events WHERE event_key=?",
+                                       ("requirement:" + request_key,)).fetchone()
+            expected = {"text": text, "source": source, "replaces": replaces, "locked": locked}
+            original = json.loads(recorded[0]) if recorded else {}
+            if old["task_id"] != task_id or any(original.get(k) != v for k, v in expected.items()):
+                raise Conflict("A requirement key was reused with different content.")
+            return dict(old)
+        if replaces:
+            previous = self._row("requirements", replaces)
+            if previous["task_id"] != task_id or previous["status"] != "active":
+                raise Conflict("Only an active requirement in this task can be replaced; unlock locked items first.")
+            self.db.execute("UPDATE requirements SET status='replaced' WHERE id=?", (replaces,))
+        revision = task["revision"] + 1
+        req_id = _id("req")
+        self.db.execute("INSERT INTO requirements VALUES(?,?,?,?,?,?,?)",
+                        (req_id, task_id, text, source, "locked" if locked else "active", revision, request_key))
+        self.db.execute("UPDATE tasks SET revision=?,updated_at=? WHERE id=?", (revision, _now(), task_id))
+        self.db.execute("UPDATE approvals SET status='superseded' WHERE task_id=? AND status='valid'", (task_id,))
+        self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
+                        "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
+        self.db.execute("UPDATE runs SET status='cancelled' WHERE task_id=? AND status='queued'", (task_id,))
+        if task["status"] not in ("running", "paused", "waiting_input"):
+            self._status(task_id, "ready", "Owner arranges work for the current requirements.")
+        self._event(task_id, "requirement.added", actor,
+                    {"id": req_id, "revision": revision, "text": text, "source": source,
+                     "replaces": replaces, "locked": locked}, "requirement:" + request_key)
         return self._row("requirements", req_id)
+
+    def submit_input(self, task_id, *, actor, text, request_key, source=None):
+        _human(actor)
+        with self._transaction():
+            task = self.task(task_id)
+            text = _text(text, "text", 20000)
+            request_key = _text(request_key, "request_key")
+            source = "studio:" + request_key if source is None else _text(source, "source")
+            old = self.db.execute("SELECT * FROM inputs WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                if (old["task_id"], old["submitted_by"], old["text"]) != (task_id, actor, text):
+                    raise Conflict("The input key was reused with different content or submitter.")
+                return dict(old)
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot submit input to a cancelled task.")
+            identity = _id("input")
+            self.db.execute("INSERT INTO inputs(id,task_id,text,source,submitted_by,status,request_key,created_at) "
+                            "VALUES(?,?,?,?,?,'received',?,?)", (identity, task_id, text, source, actor, request_key, _now()))
+            self._event(task_id, "input.received", actor, {"input_id": identity})
+            if task["owner"] == actor:
+                self._register_input(self._row("inputs", identity), actor=actor, request_key="input:" + identity,
+                                     text=text, replaces=None, locked=False)
+            return self._row("inputs", identity)
+
+    def register_input(self, input_id, *, actor, request_key, text=None, replaces=None, locked=False):
+        with self._transaction():
+            row = self._row("inputs", input_id)
+            self._owner(row["task_id"], actor)
+            request_key = _text(request_key, "request_key")
+            text = row["text"] if text is None else _text(text, "text", 20000)
+            if replaces is not None:
+                replaces = _text(replaces, "replaces")
+            if not isinstance(locked, bool):
+                raise ValueError("locked must be a boolean.")
+            return self._register_input(row, actor=actor, request_key=request_key, text=text,
+                                        replaces=replaces, locked=locked)
+
+    def _register_input(self, row, *, actor, request_key, text, replaces, locked):
+        if row["status"] == "registered":
+            requirement = self._row("requirements", row["requirement_id"])
+            if requirement["request_key"] == request_key:
+                return requirement
+            raise Conflict("The input was registered under another request key.")
+        if row["status"] != "received":
+            raise Conflict("The input is no longer awaiting registration.")
+        requirement = self._add_requirement(row["task_id"], actor=actor, text=text,
+                                            source="input:" + row["id"], request_key=request_key,
+                                            replaces=replaces, locked=locked)
+        self.db.execute("UPDATE inputs SET status='registered',requirement_id=?,resolved_by=?,resolved_at=? WHERE id=?",
+                        (requirement["id"], actor, _now(), row["id"]))
+        self._event(row["task_id"], "input.registered", actor,
+                    {"input_id": row["id"], "requirement_id": requirement["id"]})
+        return requirement
+
+    def dismiss_input(self, input_id, *, actor, reason):
+        with self._transaction():
+            row = self._row("inputs", input_id)
+            self._owner(row["task_id"], actor)
+            reason = _text(reason, "reason", 20000)
+            if row["status"] == "dismissed":
+                return row
+            if row["status"] != "received":
+                raise Conflict("A registered input cannot be dismissed.")
+            self.db.execute("UPDATE inputs SET status='dismissed',resolved_by=?,note=?,resolved_at=? WHERE id=?",
+                            (actor, reason, _now(), input_id))
+            self._event(row["task_id"], "input.dismissed", actor, {"input_id": input_id, "reason": reason})
+            return self._row("inputs", input_id)
 
     def unlock_requirement(self, requirement_id: str, *, actor: str):
         with self._transaction():
