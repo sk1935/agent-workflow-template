@@ -93,3 +93,12 @@ count. Real deployments additionally track authorized spend, elapsed time, activ
 resource use, quota query outcomes, and due times. Surface facts to the responsible
 role; ordinary recovery logs do not need to become notifications. Keep credentials
 and private message text out of shared diagnostics.
+
+## Derived attention
+
+`attention` computes authorization, questions, owner review, blocked/unresolved delivery,
+received inputs, waiting-input gaps, and pauses from persisted facts. Cancelled tasks
+produce no items. Keys bind kind, project, task, and object, so restarting does not
+change their identities. Items sort by kind then time. `allowed` offers human actions
+from the same facts; it is guidance, not permission to bypass Store checks. A busy
+project offers no actions. The notification scheduler and UI are not implemented here.
