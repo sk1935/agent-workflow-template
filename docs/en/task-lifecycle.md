@@ -65,10 +65,12 @@ Cancellation preserves history and files. Resume is a deliberate owner action.
 | Follow-up time reached | Manager checks for new replies before deciding to contact someone |
 | Receiver evidence arrived | Reconcile that delivery identity; do not complete a newer revision |
 
-Persistent questions should include `question_id`, `task_id`, originating run and
-requirements revision, the exact choice needed, and open/resolved/superseded state.
-An answer to an obsolete question does not authorize new work. This UI/scheduler
-contract is documented here; it is not implemented by the local demo.
+Questions are persisted with task, optional run, requirements revision, options, and
+open/resolved/superseded state. Only the owner asks or withdraws; only a human answers.
+Answers may be free text and retain both question and current task revisions in history.
+A requirements change does not close questions. Cancellation supersedes open questions.
+Stable request keys deduplicate asking; an identical answer by the same human is a retry.
+These Store operations do not themselves provide a UI or wake-up scheduler.
 
 ## Time and budget
 

@@ -30,6 +30,17 @@ def _id(prefix: str) -> str:
     return prefix + "-" + uuid.uuid4().hex[:16]
 
 
+def _text(value, name: str, limit: int = 512) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"{name} must be a nonempty string of at most {limit} characters.")
+    return value.strip()
+
+
+def _human(actor):
+    if not isinstance(actor, str) or not actor.startswith("human:"):
+        raise Conflict("This action requires a human actor.")
+
+
 class Store:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
@@ -123,9 +134,11 @@ class Store:
         return task
 
     def _event(self, task_id: str, kind: str, actor: str, payload: dict, key=None):
+        key = key or _id("event")
         self.db.execute("INSERT INTO events(event_key,task_id,kind,actor,payload,created_at) "
-                        "VALUES(?,?,?,?,?,?)", (key or _id("event"), task_id, kind, actor,
+                        "VALUES(?,?,?,?,?,?)", (key, task_id, kind, actor,
                                               json.dumps(payload, ensure_ascii=False), _now()))
+        return key
 
     def _status(self, task_id: str, status: str, next_action: str):
         self.db.execute("UPDATE tasks SET status=?,next_action=?,updated_at=? WHERE id=?",
@@ -178,7 +191,75 @@ class Store:
                              for row in self.db.execute(f"SELECT * FROM {table} WHERE task_id=? ORDER BY rowid", (task_id,))]
         result["deliveries"] = [dict(row) for row in self.db.execute(
             "SELECT d.* FROM deliveries d JOIN approvals a ON a.id=d.approval_id WHERE a.task_id=? ORDER BY d.rowid", (task_id,))]
+        result["questions"] = [self._question(dict(row)) for row in self.db.execute(
+            "SELECT * FROM questions WHERE task_id=? ORDER BY rowid", (task_id,))]
+        result["inputs"] = [dict(row) for row in self.db.execute(
+            "SELECT * FROM inputs WHERE task_id=? ORDER BY rowid", (task_id,))]
         return result
+
+    @staticmethod
+    def _question(row):
+        return {**row, "options": json.loads(row["options"])}
+
+    def ask_question(self, task_id, *, actor, question, options=(), request_key, run_id=None):
+        with self._transaction():
+            task = self._owner(task_id, actor)
+            question = _text(question, "question", 20000)
+            request_key = _text(request_key, "request_key")
+            if not isinstance(options, (list, tuple)):
+                raise ValueError("options must be a list of strings.")
+            options = [_text(option, "option", 20000) for option in options]
+            if len(set(options)) != len(options):
+                raise ValueError("options must be distinct after trimming.")
+            if run_id is not None:
+                run_id = _text(run_id, "run_id")
+                if self._row("runs", run_id)["task_id"] != task_id:
+                    raise Conflict("The run belongs to another task.")
+            old = self.db.execute("SELECT * FROM questions WHERE request_key=?", (request_key,)).fetchone()
+            if old:
+                row = self._question(dict(old))
+                if any(row[k] != v for k, v in {"task_id": task_id, "question": question,
+                                                "options": options, "run_id": run_id}.items()):
+                    raise Conflict("The question key was reused with different content.")
+                return row
+            if task["status"] == "cancelled":
+                raise Conflict("Cannot ask a question on a cancelled task.")
+            identity = _id("question")
+            self.db.execute("INSERT INTO questions(id,task_id,revision,run_id,asked_by,question,options,state,request_key,created_at) "
+                            "VALUES(?,?,?,?,?,?,?,'open',?,?)", (identity, task_id, task["revision"], run_id,
+                            actor, question, json.dumps(options, ensure_ascii=False), request_key, _now()))
+            self._event(task_id, "question.asked", actor, {"question_id": identity})
+            return self._question(self._row("questions", identity))
+
+    def answer_question(self, question_id, *, actor, answer):
+        _human(actor)
+        with self._transaction():
+            answer = _text(answer, "answer", 20000)
+            row = self._row("questions", question_id)
+            if row["state"] == "resolved" and (row["answer"], row["answered_by"]) == (answer, actor):
+                return self._question(row)
+            if row["state"] != "open":
+                raise Conflict("The question is no longer open.")
+            task = self.task(row["task_id"])
+            event = self._event(row["task_id"], "question.answered", actor,
+                                {"question_id": question_id, "answer": answer,
+                                 "question_revision": row["revision"], "task_revision": task["revision"]})
+            self.db.execute("UPDATE questions SET state='resolved',answer=?,answered_by=?,answer_event_id=?,answered_at=? WHERE id=?",
+                            (answer, actor, event, _now(), question_id))
+            return self._question(self._row("questions", question_id))
+
+    def withdraw_question(self, question_id, *, actor, reason):
+        with self._transaction():
+            row = self._row("questions", question_id)
+            self._owner(row["task_id"], actor)
+            reason = _text(reason, "reason", 20000)
+            if row["state"] == "superseded":
+                return self._question(row)
+            if row["state"] != "open":
+                raise Conflict("A resolved question cannot be withdrawn.")
+            self.db.execute("UPDATE questions SET state='superseded' WHERE id=?", (question_id,))
+            self._event(row["task_id"], "question.withdrawn", actor, {"question_id": question_id, "reason": reason})
+            return self._question(self._row("questions", question_id))
 
     def add_requirement(self, task_id: str, *, actor: str, text: str, source: str,
                         request_key: str, replaces: str | None = None, locked: bool = False) -> dict:
@@ -357,6 +438,8 @@ class Store:
             self.db.execute("UPDATE deliveries SET status='superseded' WHERE status IN ('queued','not_sent') "
                             "AND approval_id IN (SELECT id FROM approvals WHERE task_id=?)", (task_id,))
             self._status(task_id, status, reason)
+            if status == "cancelled":
+                self.db.execute("UPDATE questions SET state='superseded' WHERE task_id=? AND state='open'", (task_id,))
             self._event(task_id, "task.control", actor, {"status": status, "reason": reason})
 
     def _check_artifact(self, artifact: dict):
