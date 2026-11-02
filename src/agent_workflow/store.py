@@ -170,6 +170,14 @@ class Store:
     def task(self, task_id: str) -> dict:
         return self._row("tasks", task_id)
 
+    def delivery_context(self, delivery_id: str) -> dict:
+        """Read the exact approval, output, and task bound to a delivery."""
+        delivery = self._row("deliveries", delivery_id)
+        approval = self._row("approvals", delivery["approval_id"])
+        artifact = self._row("artifacts", approval["artifact_id"])
+        return {"delivery": delivery, "approval": approval, "artifact": artifact,
+                "task": self.task(approval["task_id"])}
+
     def list_tasks(self) -> list[dict]:
         """List tasks by last update, including cancelled runs in their usage."""
         return [dict(row) for row in self.db.execute("""
