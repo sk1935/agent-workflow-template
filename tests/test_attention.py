@@ -62,8 +62,8 @@ class AttentionTests(StoreCase):
         self.store.add_requirement('T', actor=self.owner, text='new', source='s', request_key='new')
         self.assertEqual('check_delivery', self.items()[0]['kind'])
         self.assertEqual([delivery['id']], self.actions()['reconcile_delivery'])
-        self.store.human_control('T', actor=self.me, status='cancelled', reason='stop')
-        self.assertEqual([], self.items())
+        self.store.set_control('T', actor=self.owner, status='cancelled', reason='stop')
+        self.assertEqual(['check_delivery'], [item['kind'] for item in self.items()])
 
     def test_review_only_for_me_and_current_completed_output(self):
         artifact = self.output()

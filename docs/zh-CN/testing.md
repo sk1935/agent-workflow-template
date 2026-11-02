@@ -70,3 +70,7 @@ PYTHONPATH=src python3 -m agent_workflow studio --root ./studio-demo --me human:
 再迁移并检查原库与备份的版本，重复迁移应不作改动。
 studio 端到端验收应核 token/Origin 拒绝、回答后待办消失、接收文件 SHA-256、任务已送达、
 重复授权没有第二个文件，以及 stdin EOF 后退出。每次运行的证明脚本和虚拟环境放在仓库外。
+
+M1 验收回归通过原始 socket 向两个服务发送畸形请求目标，核对拒绝且状态不变。
+还覆盖未决发送的控制限制、已取消任务的核对待办、候选文件哈希证据、绑定操作人的恢复重试、
+重试资格，以及空 v0 文件的持锁初始化。重复交付测试直接替换 `FolderChannel.deliver` 并断言未调用。

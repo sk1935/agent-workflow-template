@@ -84,3 +84,9 @@ migrate, inspect both database versions and the backup, then repeat migration as
 For studio acceptance, check token/Origin rejection, answer removal, exact outbox SHA-256,
 confirmed task state, repeated authorization without another file, and stdin-EOF exit.
 Keep per-run proof scripts and virtual environments outside the repository.
+
+The M1 acceptance regressions send raw malformed request targets over sockets to both
+servers and verify rejection without state changes. They also cover unresolved-send
+control guards, cancelled-task reconciliation attention, candidate-hash evidence,
+actor-bound resume retries, retry eligibility, and locked initialization of empty v0
+files. Repeated-delivery tests patch `FolderChannel.deliver` itself and assert no call.

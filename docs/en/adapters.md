@@ -66,6 +66,10 @@ file fsync, a hard link, and directory fsync. An occupied filename falls back to
 There is no fallback for filesystems without hard links. After publication, errors mean
 uncertain, never not_sent. Confirmation reopens the receiver file and matches its SHA-256
 and the exact approved destination. Reconciliation never treats a missing file as proof
-of no send; only an explicit human confirmation can establish that fact. Sends and
+of no send; only an explicit human confirmation can establish that fact. Studio allows
+that confirmation when neither candidate matches the approved SHA-256; different
+existing content does not block it. Evidence includes each candidate's hash or absence
+(and marks a non-file or broken link explicitly); unreadable content requires inspection.
+A matching candidate must be reconciled first. Sends and
 reconciliation serialize per project within the process; studio also owns a project lock.
 Other authenticated channels still require adapters. No CLI sending command is provided.

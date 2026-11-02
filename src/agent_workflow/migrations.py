@@ -74,7 +74,14 @@ V2_STATEMENTS = (
 STEPS = {1: V2_STATEMENTS}
 
 
-def check_version(version: int, root: Path):
+def empty_v0(db):
+    return (db.execute("PRAGMA user_version").fetchone()[0] == 0
+            and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone() is None)
+
+
+def check_version(version: int, root: Path, db=None):
+    if version == 0 and db is not None and empty_v0(db):
+        raise Conflict(f"Unsupported state version 0 (empty database); run agent-workflow init --root {root}.")
     if version == 1:
         raise Conflict(f"State version 1 requires agent-workflow migrate --root {root} (backs up first).")
     if version != VERSION:
@@ -129,7 +136,7 @@ def migrate(root: str | Path) -> dict:
                 lock.execute("COMMIT")
                 return {"version": VERSION, "backup": None}
             if version not in STEPS:
-                raise Conflict("Unsupported state version; migrate a backup explicitly.")
+                check_version(version, root, lock)
             # No writes before backup. Open its read-only source AFTER obtaining the lock.
             backup = _reserve_backup(root)
             with closing(connect_existing(root, readonly=True)) as source:

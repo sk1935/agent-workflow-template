@@ -75,6 +75,9 @@ automatic reload. These runtime mechanisms are specified, not implemented here.
 Storage version 2 is enforced. New roots can be initialized with
 `agent-workflow init --root <root>`. Existing v1 state is refused with an explicit
 `agent-workflow migrate --root <root>` instruction; opening never upgrades it.
+A version-0 file with no tables can be initialized by `Store(root)` or `init`; both
+recheck under a write lock. Existing-only opens and migrate instead point to `init`.
+Version 0 with any table remains unsupported, and init refuses initialized databases.
 Stop old writer processes before migration: old code checks the version only on open.
 The migration holds a write lock throughout. Before any writes, a separate read-only
 connection backs up the committed v1 database with SQLite's backup API. The backup is
@@ -98,7 +101,9 @@ and private message text out of shared diagnostics.
 
 `attention` computes authorization, questions, owner review, blocked/unresolved delivery,
 received inputs, waiting-input gaps, and pauses from persisted facts. Cancelled tasks
-produce no items. Keys bind kind, project, task, and object, so restarting does not
+produce only `check_delivery` items for unresolved sends; all other kinds are suppressed.
+Blocked-delivery items require an approved task, and retry actions additionally require
+an intact output. Keys bind kind, project, task, and object, so restarting does not
 change their identities. Items sort by kind then time. `allowed` offers human actions
 from the same facts; it is guidance, not permission to bypass Store checks. A busy
 project offers no actions. The notification scheduler and UI are not implemented here.

@@ -154,8 +154,10 @@ class StudioTests(StoreCase):
         self.assertEqual('confirmed', row['status'])
         self.assertEqual(self.me, row['authorized_by'])
         count = len(self.store.history('T'))
-        with patch('agent_workflow.channels.folder.deliver', side_effect=AssertionError('duplicate send')):
+        with patch('agent_workflow.channels.folder.FolderChannel.deliver',
+                   side_effect=AssertionError('duplicate send')) as send:
             again = self.post('/deliveries', {'approval_id': approval['id']})
+            send.assert_not_called()
         self.assertEqual(row, again)
         self.assertEqual(count, len(self.store.history('T')))
         self.assertEqual(1, len(list(self.root.glob('result*.txt'))))
@@ -233,3 +235,75 @@ class StudioTests(StoreCase):
         with patch('agent_workflow.studio.snapshot_payload', side_effect=RuntimeError('private internal detail')):
             code, error = self.request('GET', self.task_url)
         self.assertEqual((500, {'error': 'Internal error.', 'code': 'internal'}), (code, error))
+
+    def test_unresolved_delivery_controls_and_allowed_match_store(self):
+        _, _, delivery = self.delivery()
+        self.store.begin_send(delivery['id'])
+        before = self.store.snapshot('T')
+        for status in ('paused', 'cancelled'):
+            error = self.post('/control', {'status': status, 'reason': 'stop'}, 409)
+            self.assertEqual('A send is unresolved; reconcile it or confirm it was not sent first.', error['error'])
+        self.assertEqual(before, self.store.snapshot('T'))
+        _, snap = self.request('GET', self.task_url)
+        self.assertFalse(snap['allowed']['pause'])
+        self.assertFalse(snap['allowed']['cancel'])
+
+    def test_conflicting_primary_can_confirm_not_sent_and_retry_to_alt(self):
+        from agent_workflow.channels import folder
+        artifact, _, delivery = self.delivery()
+        _, primary, alt, _ = folder.candidates(self.store, delivery['id'])
+        primary.write_text('unrelated older file')
+        digest = hashlib.sha256(primary.read_bytes()).hexdigest()
+        self.store.begin_send(delivery['id'])  # Crash before publishing alt.
+        suffix = '/deliveries/' + delivery['id']
+        self.assertEqual('sending', self.post(suffix + '/reconcile', {})['status'])
+        row = self.post(suffix + '/not-sent', {'reason': 'Checked the interrupted attempt'})
+        self.assertEqual('not_sent', row['status'])
+        self.assertEqual(self.me + ':Checked the interrupted attempt; primary=' + digest + '; alt=absent', row['evidence_id'])
+        history = self.store.history('T')
+        self.assertEqual(row, self.post(suffix + '/not-sent', {'reason': 'Checked the interrupted attempt'}))
+        self.assertEqual(history, self.store.history('T'))
+        self.assertEqual('confirmed', self.post(suffix + '/retry', {})['status'])
+        self.assertEqual('unrelated older file', primary.read_text())
+        self.assertEqual(artifact['sha256'], hashlib.sha256(alt.read_bytes()).hexdigest())
+        self.assertEqual('delivered', self.store.task('T')['status'])
+
+    def test_matching_candidate_blocks_not_sent_but_different_files_are_recorded(self):
+        from agent_workflow.channels import folder
+        artifact, _, delivery = self.delivery()
+        _, primary, alt, _ = folder.candidates(self.store, delivery['id'])
+        self.store.begin_send(delivery['id'])
+        suffix = '/deliveries/' + delivery['id'] + '/not-sent'
+        for candidate in (primary, alt):
+            candidate.write_bytes((self.root / artifact['path']).read_bytes())
+            before = self.store.snapshot('T')
+            error = self.post(suffix, {'reason': 'checked'}, 409)
+            self.assertIn('reconcile', error['error'])
+            self.assertEqual(before, self.store.snapshot('T'))
+            candidate.write_text('different ' + candidate.name)
+        reason = 'x' * 20000
+        result = self.post(suffix, {'reason': reason})
+        self.assertEqual('not_sent', result['status'])
+        self.assertEqual(self.me + ':' + reason + '; primary=' + hashlib.sha256(primary.read_bytes()).hexdigest()
+                         + '; alt=' + hashlib.sha256(alt.read_bytes()).hexdigest(), result['evidence_id'])
+
+    def test_unreadable_candidate_cannot_be_misreported_as_absent(self):
+        from agent_workflow.channels import folder
+        _, _, delivery = self.delivery()
+        _, primary, _, _ = folder.candidates(self.store, delivery['id'])
+        primary.write_text('present')
+        self.store.begin_send(delivery['id'])
+        with patch('agent_workflow.channels.folder._sha', side_effect=PermissionError('unreadable')):
+            error = self.post('/deliveries/' + delivery['id'] + '/not-sent', {'reason': 'checked'}, 409)
+        self.assertIn('Cannot inspect', error['error'])
+        self.assertEqual('sending', self.store.delivery_context(delivery['id'])['delivery']['status'])
+
+    def test_duplicate_unresolved_authorization_uses_reconcile_not_deliver(self):
+        _, approval, delivery = self.delivery()
+        self.store.begin_send(delivery['id'])
+        before = self.store.snapshot('T')
+        with patch('agent_workflow.channels.folder.FolderChannel.deliver',
+                   side_effect=AssertionError('must reconcile, never resend')) as send:
+            self.assertEqual('sending', self.post('/deliveries', {'approval_id': approval['id']})['status'])
+            send.assert_not_called()
+        self.assertEqual(before, self.store.snapshot('T'))

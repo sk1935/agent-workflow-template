@@ -17,7 +17,7 @@ from urllib.parse import parse_qs
 
 from .attention import allowed, attention, running_runs, sort_key
 from .channels import channel_for, project_lock
-from .channels.folder import candidates
+from .channels.folder import candidates, candidate_observations
 from .errors import Conflict
 from .events import EventHub
 from .migrations import migrate
@@ -404,9 +404,11 @@ class StudioHandler(ViewerHandler):
         if route[2] == 'not-sent':
             reason = _fields(body, ('reason',))['reason']
             _, primary, alt, _ = candidates(store, row['id'])
-            if os.path.lexists(primary) or os.path.lexists(alt):
-                raise Conflict('A candidate file exists; reconcile delivery first.')
-            return store.confirm_not_sent(row['id'], actor=me, evidence=reason)
+            observed = candidate_observations(primary, alt)
+            if facts['artifact']['sha256'] in observed.values():
+                raise Conflict('A matching candidate file exists; reconcile delivery first.')
+            evidence = reason + f"; primary={observed['primary']}; alt={observed['alt']}"
+            return store.confirm_not_sent(row['id'], actor=me, evidence=evidence)
         _not_found()
 
 

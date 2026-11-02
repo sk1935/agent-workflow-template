@@ -39,8 +39,6 @@ def _delivery_since(snapshot, delivery):
 def attention(store, *, me, project) -> list[dict]:
     items = []
     for task in store.list_tasks():
-        if task['status'] == 'cancelled':
-            continue
         snap = store.snapshot(task['id'])
         def add(kind, identity, since, detail):
             items.append({'key': f"{kind}:{project}:{task['id']}:{identity}", 'kind': kind,
@@ -50,6 +48,14 @@ def attention(store, *, me, project) -> list[dict]:
         current_artifacts, approvals = _current(snap)
         by_artifact = {a['id']: a for a in snap['artifacts']}
         by_approval = {a['id']: a for a in snap['approvals']}
+        for delivery in snap['deliveries']:
+            if delivery['status'] in ('sending', 'uncertain'):
+                approval = by_approval[delivery['approval_id']]
+                add('check_delivery', delivery['id'], _delivery_since(snap, delivery),
+                    {'delivery_id': delivery['id'], 'approval_id': approval['id'], 'status': delivery['status'],
+                     'destination': approval['destination'], 'evidence': delivery['evidence_id']})
+        if task['status'] == 'cancelled':
+            continue
         deliveries = {d['approval_id']: d for d in snap['deliveries']}
         for approval in approvals:
             delivery = deliveries.get(approval['id'])
@@ -65,7 +71,7 @@ def attention(store, *, me, project) -> list[dict]:
                 if delivery:
                     detail['delivery_id'] = delivery['id']
                 add('authorize_delivery', approval['id'], approval['created_at'], detail)
-            if delivery and delivery['status'] == 'not_sent':
+            if task['status'] == 'approved' and delivery and delivery['status'] == 'not_sent':
                 add('delivery_blocked', delivery['id'], _delivery_since(snap, delivery),
                     {'delivery_id': delivery['id'], 'approval_id': approval['id'],
                      'destination': approval['destination'], 'evidence': delivery['evidence_id']})
@@ -81,12 +87,6 @@ def attention(store, *, me, project) -> list[dict]:
             add('review_output', artifact['id'], since,
                 {'artifact_id': artifact['id'], 'run_id': artifact['run_id'],
                  'filename': Path(artifact['path']).name, 'revision': task['revision']})
-        for delivery in snap['deliveries']:
-            if delivery['status'] in ('sending', 'uncertain'):
-                approval = by_approval[delivery['approval_id']]
-                add('check_delivery', delivery['id'], _delivery_since(snap, delivery),
-                    {'delivery_id': delivery['id'], 'approval_id': approval['id'], 'status': delivery['status'],
-                     'destination': approval['destination'], 'evidence': delivery['evidence_id']})
         if task['owner'] == me:
             for row in snap['inputs']:
                 if row['status'] == 'received':
@@ -115,10 +115,11 @@ def allowed(store, task_id, *, me, busy=False) -> dict:
     task = snap['task']
     artifacts, approvals = _current(snap)
     running = any(r['status'] == 'running' for r in snap['runs'])
+    unresolved = any(d['status'] in ('sending', 'uncertain') for d in snap['deliveries'])
     active = task['status'] != 'cancelled'
     result.update(answer=[q['id'] for q in snap['questions'] if q['state'] == 'open'],
-                  input=active, pause=not running and task['status'] not in ('cancelled', 'delivered'),
-                  cancel=not running and task['status'] not in ('cancelled', 'delivered'),
+                  input=active, pause=not running and not unresolved and task['status'] not in ('cancelled', 'delivered'),
+                  cancel=not running and not unresolved and task['status'] not in ('cancelled', 'delivered'),
                   resume=task['status'] == 'paused' or (task['status'] == 'waiting_input' and task['owner'] == me),
                   take_over=active and task['owner'] != me)
     if active:
@@ -143,7 +144,8 @@ def allowed(store, task_id, *, me, busy=False) -> dict:
         if task['status'] == 'approved' and channel_for(approval['destination']) and intact(store, by_artifact[approval['artifact_id']]):
             if delivery is None or delivery['status'] in ('queued', 'not_sent'):
                 result['authorize'] = approval['id']
-        if delivery and delivery['status'] == 'not_sent':
+        if (task['status'] == 'approved' and delivery and delivery['status'] == 'not_sent'
+                and intact(store, by_artifact[approval['artifact_id']])):
             result['retry_delivery'].append(delivery['id'])
     for delivery in snap['deliveries']:
         if delivery['status'] in ('sending', 'uncertain'):

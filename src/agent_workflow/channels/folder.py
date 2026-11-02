@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import stat
 
 from ..errors import Conflict
 from . import channel_for, project_lock
@@ -27,6 +28,20 @@ def _sha(path):
         while chunk := source.read(65536):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def candidate_observations(primary, alt):
+    """Record receiver facts for a human's not-sent confirmation; never infer it."""
+    result = {}
+    for name, path in (("primary", primary), ("alt", alt)):
+        try:
+            info = path.stat()
+            result[name] = _sha(path) if stat.S_ISREG(info.st_mode) else "present:not-file"
+        except FileNotFoundError:
+            result[name] = "present:broken-link" if os.path.lexists(path) else "absent"
+        except OSError as exc:
+            raise Conflict("Cannot inspect candidate content; check the receiver before confirming not sent.") from exc
+    return result
 
 
 def _choose(primary, alt, digest):

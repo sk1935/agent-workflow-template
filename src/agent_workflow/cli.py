@@ -120,9 +120,7 @@ def main(argv=None) -> int:
                           handshake=args.handshake)
         root = args.root.resolve()
         if args.command == "init":
-            if (root / "state" / "workflow.sqlite3").exists():
-                raise Conflict("State database already exists.")
-            with Store(root):
+            with Store.initialize(root):
                 pass
             print(root / "state" / "workflow.sqlite3")
             return 0

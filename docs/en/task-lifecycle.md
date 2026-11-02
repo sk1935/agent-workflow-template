@@ -99,10 +99,15 @@ A human can explicitly take over or hand back a task, including while a run is a
 The owner change records both identities and its reason; approval and task status stay
 unchanged. Creation records the actor and original owner for this history.
 Human pause preserves queued work, approval, and queued delivery. No running worker
-may be paused or cancelled without a verified stop. Resume restores the pre-pause
+may be paused or cancelled without a verified stop. Human pause/cancel also refuses
+any sending/uncertain delivery; reconcile it or confirm it was not sent first. The
+owner-only `set_control` keeps its existing behavior. Resume restores the pre-pause
 state, degrading approved to review without current approval, then review to ready
 without a current completed output. An owner pause without a saved prior state resumes
-to ready. Resuming waiting_input directly requires the human to own the task.
+to ready. If the pre-pause state was waiting_input, its human owner resumes directly
+to ready; another human restores waiting_input. A retry returns the same row without
+an event when the latest task event is that same actor's pause-to-resume event and its
+result still matches the task state. Resuming waiting_input directly requires ownership.
 Cancellation invalidates queued runs, valid approvals, queued/not-sent deliveries, and
 open questions. Delivered tasks cannot be paused or cancelled. A human can record
 independent evidence that an unresolved send did not happen before retrying it.

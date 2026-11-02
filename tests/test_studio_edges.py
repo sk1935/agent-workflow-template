@@ -52,12 +52,13 @@ class StudioEdgeTests(StoreCase):
         self.assertEqual(401, status)
         self.assertEqual('unauthorized', json.loads(body)['code'])
 
-    def test_alternate_file_blocks_manual_not_sent(self):
+    def test_matching_alternate_file_blocks_manual_not_sent(self):
         artifact, _, delivery = self.delivery()
         self.store.begin_send(delivery['id'])
         _, primary, alt, _ = folder.candidates(self.store, delivery['id'])
-        alt.write_text('different but present')
         server = self.server()
+        # Install matching receiver bytes after startup reconciliation has run.
+        alt.write_bytes((self.root / artifact['path']).read_bytes())
         pid = next(iter(server.projects))
         url = f'/api/projects/{pid}/tasks/T/deliveries/{delivery["id"]}/not-sent'
         status, payload = self.request(server, 'POST', url, json.dumps({'reason': 'absent'}))

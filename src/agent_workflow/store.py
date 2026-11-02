@@ -19,7 +19,7 @@ import uuid
 
 
 from .errors import Conflict
-from .migrations import VERSION, V1_SCHEMA, V2_STATEMENTS, check_version, connect_existing
+from .migrations import VERSION, V1_SCHEMA, V2_STATEMENTS, check_version, connect_existing, empty_v0
 
 
 def _now() -> str:
@@ -43,6 +43,9 @@ def _human(actor):
 
 class Store:
     def __init__(self, root: str | Path):
+        self._open_or_initialize(root)
+
+    def _open_or_initialize(self, root, *, initialize_only=False):
         self.root = Path(root).resolve()
         path = self.root / "state" / "workflow.sqlite3"
         new = not path.exists()
@@ -55,12 +58,11 @@ class Store:
             self.db.row_factory = sqlite3.Row
             self.db.execute("PRAGMA foreign_keys=ON")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if new and version == 0:
-                self.db.execute("PRAGMA journal_mode=WAL")
+            if version == 0 or initialize_only:
                 self.db.execute("BEGIN IMMEDIATE")
-                # Another initializer may have completed while we waited for the lock.
+                # Both the version and absence of tables must be checked under lock.
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version == 0:
+                if empty_v0(self.db):
                     for statement in V1_SCHEMA.split(";"):
                         if statement.strip() and "PRAGMA user_version" not in statement:
                             self.db.execute(statement)
@@ -68,13 +70,36 @@ class Store:
                         self.db.execute(statement)
                     self.db.execute(f"PRAGMA user_version={VERSION}")
                 else:
-                    check_version(version, self.root)
+                    check_version(version, self.root, self.db)
+                    if initialize_only:
+                        raise Conflict("State database already exists.")
                 self.db.execute("COMMIT")
+                self._enable_wal()
             else:
-                check_version(version, self.root)
+                check_version(version, self.root, self.db)
         except BaseException:
             self.db.close()
             raise
+
+    def _enable_wal(self):
+        # Changing journal mode cannot occur in a transaction and may race another
+        # initializer's reader. SQLite does not always apply busy_timeout to this pragma.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                self.db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+
+    @classmethod
+    def initialize(cls, root: str | Path) -> Store:
+        """Initialize only absent or empty-v0 state; refuse an already initialized DB."""
+        store = cls.__new__(cls)
+        store._open_or_initialize(root, initialize_only=True)
+        return store
 
     @classmethod
     def _open(cls, root, *, readonly):
@@ -84,7 +109,7 @@ class Store:
         try:
             store.db.row_factory = sqlite3.Row
             store.db.execute("PRAGMA query_only=ON" if readonly else "PRAGMA foreign_keys=ON")
-            check_version(store.db.execute("PRAGMA user_version").fetchone()[0], store.root)
+            check_version(store.db.execute("PRAGMA user_version").fetchone()[0], store.root, store.db)
         except BaseException:
             store.db.close()
             raise
@@ -563,16 +588,23 @@ class Store:
             if status not in ("paused", "ready", "cancelled"):
                 raise ValueError("Choose paused, ready, or cancelled.")
             reason = _text(reason, "reason", 20000)
+            if status in ("paused", "cancelled") and self.db.execute(
+                    "SELECT 1 FROM deliveries d JOIN approvals a ON a.id=d.approval_id "
+                    "WHERE a.task_id=? AND d.status IN ('sending','uncertain')", (task_id,)).fetchone():
+                raise Conflict("A send is unresolved; reconcile it or confirm it was not sent first.")
+            if status == "ready" and task["status"] != "paused":
+                # A non-owner may restore paused -> waiting_input. Only that actor's
+                # immediately preceding resume permits this retry; later facts do not.
+                history = self.history(task_id)
+                latest = history[-1] if history else None
+                if (latest and latest["kind"] == "task.control" and latest["actor"] == actor
+                        and latest["payload"].get("from") == "paused"
+                        and latest["payload"].get("status") == task["status"]):
+                    return task
             if status == "ready" and task["status"] == "waiting_input":
                 self._owner(task_id, actor)
             if task["status"] == status:
                 return task
-            if status == "ready" and task["status"] in ("approved", "review"):
-                # A resume may restore approved/review rather than literal ready.
-                # Recognize that completed resume before rejecting other source states.
-                control = next((e for e in reversed(self.history(task_id)) if e["kind"] == "task.control"), None)
-                if control and control["payload"].get("status") == task["status"] and self._resume_status(task) == task["status"]:
-                    return task
             payload = {"status": status, "reason": reason}
             if status in ("paused", "cancelled"):
                 if task["status"] in ("cancelled", "delivered"):
@@ -589,6 +621,9 @@ class Store:
                 if task["status"] not in ("paused", "waiting_input"):
                     raise Conflict("Only paused or waiting-input tasks can resume.")
                 status = self._resume_status(task) if task["status"] == "paused" else "ready"
+                if status == "waiting_input" and actor == task["owner"]:
+                    status = "ready"
+                payload["from"] = task["status"]
                 payload["status"] = status
                 next_action = {
                     "ready": "Owner arranges work for the current requirements.",
@@ -606,7 +641,8 @@ class Store:
         _human(actor)
         with self._transaction():
             delivery = self._row("deliveries", delivery_id)
-            evidence = _text(evidence, "evidence", 20000)
+            # Studio appends bounded candidate observations to a <= 20000-char reason.
+            evidence = _text(evidence, "evidence", 20200)
             if delivery["status"] == "not_sent":
                 return delivery
             if delivery["status"] not in ("sending", "uncertain"):
