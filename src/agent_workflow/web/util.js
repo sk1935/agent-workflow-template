@@ -27,6 +27,8 @@ export const state = {
 export const hooks = { refresh: async () => {}, select: async () => {}, openArtifact: async () => {}, render: () => {} };
 
 export const $ = (id) => document.getElementById(id);
+// Inside the desktop app the shell grants this page a few commands (folder picker, projects).
+export const shell = window.__TAURI__?.core?.invoke ? (cmd, args) => window.__TAURI__.core.invoke(cmd, args) : null;
 export const t = () => I18N[state.lang];
 export const motionOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const statusName = (s) => t().status[s] || s;

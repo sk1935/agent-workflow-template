@@ -43,8 +43,8 @@ owner; approval remains an explicit owner action.
 
 Stop old writers before migrating v1 state; `migrate` holds the write lock while
 a separate read-only connection creates and verifies a backup. Studio serves the
-decision desk in the browser at the printed URL; the desktop shell and its
-notifications are not included yet.
+decision desk in the browser at the printed URL. The same desk is also a macOS app
+with system notifications; see [Desktop app](docs/en/desktop.md).
 
 Python 3.11 or newer is required. From this repository, without installing anything:
 
@@ -84,7 +84,8 @@ An output directory and SQLite database are created under `workspace/` and
 | `agents/en/`, `agents/zh-CN/` | Matching role manuals; load one language per session |
 | `docs/en/`, `docs/zh-CN/` | Matching architecture and operating guides |
 | `config/` | Integration and voice design examples; not loaded by the local CLI |
-| `src/agent_workflow/` | Small local state/execution/delivery reference and adapter interfaces |
+| `src/agent_workflow/` | Small local state/execution/delivery reference, adapter interfaces, and the viewer/studio page (`web/`) |
+| `desktop/` | Agent Studio macOS app: Tauri shell around the bundled engine |
 | `schemas/` | Versioned integration contracts |
 | `examples/` | Fictional communication and contract examples |
 | `methods/` | Task review and evidence-based retrospective methods |

@@ -343,7 +343,11 @@ input[type=number].field { width: 90px; }
 .set-k { color: var(--muted); font-weight: 650; font-size: 12.5px; padding-top: 3px; }
 .set-v { min-width: 0; }
 .set-projects { display: flex; flex-direction: column; gap: 8px; }
+.set-proj { display: flex; gap: 10px; align-items: center; }
+.set-proj-main { flex: 1; min-width: 0; }
 .set-proj .mono { overflow-wrap: anywhere; }
+.dest-row { display: flex; gap: 8px; align-items: center; }
+.dest-row .field { flex: 1; min-width: 0; }
 
 /* ---------- toast ---------- */
 .toast { position: fixed; left: 50%; bottom: 22px; z-index: 50; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }

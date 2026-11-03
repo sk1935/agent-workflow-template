@@ -11,6 +11,7 @@
 | [Adapters](adapters.md) | Runtime, channel, phone, trust, and shared-resource integration |
 | [Deployment](deployment.md) | What runs locally and how to add external components |
 | [Operations](operations.md) | Inspection, recovery, evidence, budgets, backups, and upgrades |
+| [Desktop app](desktop.md) | Installing Agent Studio, projects, notifications, files, and building the dmg |
 | [Customization](customization.md) | How to adopt the template without importing another business's rules |
 | [Testing](testing.md) | Local checks, scenario coverage, and external integration acceptance |
 | [Design lessons](design-lessons.md) | Why ownership, evidence, and context matter |
@@ -20,8 +21,8 @@
 | Capability | This release |
 |---|---|
 | Transactional local task state and ordered history | Implemented in `Store` |
-| Local read-only viewer | Implemented: JSON API and static file serving |
-| Local studio human decisions | Implemented in Store and authenticated API; desktop decision UI still needs integration |
+| Local read-only viewer | Implemented: JSON API and a static page with an animated role stage and event replay |
+| Local studio human decisions | Implemented: Store, authenticated API, the decision desk page, and the macOS app ([Desktop app](desktop.md)) |
 | Owner-only decisions, request deduplication, requirements revision | Implemented; caller identity is trusted by the reference |
 | Preserved run outputs, digest checks, explicit approval and delivery authorization | Implemented; one output file per run in this small reference |
 | Local execution leases, stale-token rejection, exclusive resource reservation | Implemented; expiry alone never releases a resource |

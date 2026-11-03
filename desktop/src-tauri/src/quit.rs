@@ -28,12 +28,12 @@ fn confirm(running: usize) -> bool {
     let Some(cls) = AnyClass::get(c"NSAlert") else { return true };
     unsafe {
         let alert: Retained<AnyObject> = msg_send![cls, new];
-        let title = NSString::from_str("退出 Agent Studio？");
-        let text = NSString::from_str(&format!("还有 {running} 个任务在执行，退出会停止它们。"));
+        let title = NSString::from_str(crate::text::quit_title());
+        let text = NSString::from_str(&crate::text::quit_body(running));
         let _: () = msg_send![&*alert, setMessageText: &*title];
         let _: () = msg_send![&*alert, setInformativeText: &*text];
-        let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str("退出")];
-        let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str("取消")];
+        let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(crate::text::quit_ok())];
+        let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(crate::text::cancel())];
         let answer: isize = msg_send![&*alert, runModal];
         answer == FIRST_BUTTON
     }

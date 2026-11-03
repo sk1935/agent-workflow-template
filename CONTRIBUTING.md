@@ -29,3 +29,9 @@ only preserve incidental implementation details.
 Back up state before changing storage version. Unknown versions must fail visibly;
 never reset them to redispatch work. A new external adapter needs its own verified
 environment, credential handling, authorization boundary, and end-to-end evidence.
+
+The page in `src/agent_workflow/web/` (viewer and studio) has no build step. `bloub.js` is a
+vendored third-party bundle (see [NOTICE.md](NOTICE.md)); replace it as a whole from
+upstream instead of editing it, and update the commit recorded in its header and in
+the notice. Refresh the screenshots in `docs/images/` when the page changes visibly.
+The desktop shell lives in `desktop/`; see [Desktop app](docs/en/desktop.md) for building it.

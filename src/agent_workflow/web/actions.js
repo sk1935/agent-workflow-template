@@ -1,6 +1,6 @@
 // Human actions: the "needs you" cards, the task menu, and every dialog that writes.
 // Buttons follow the engine's `allowed` object; the Store still decides.
-import { state, t, h, $, who, place, size, requestKey, toast, hooks, currentProject } from "./util.js";
+import { state, t, h, $, who, place, size, requestKey, toast, hooks, currentProject, shell } from "./util.js";
 import { COLOR, avatar } from "./bots.js";
 import { api, T, P, ApiError } from "./api.js";
 
@@ -308,6 +308,22 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ---------- new task ---------- */
+// Desktop app only: the system folder picker fills the destination.
+function pickButton(input) {
+  return h("button", { class: "pill", type: "button", onclick: async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const path = await shell("pick_folder", { start: input.value.trim() || null });
+      if (path) {
+        input.value = path;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } catch { /* closed or not allowed */ }
+    b.disabled = false;
+  } }, t().set.choose);
+}
+
 export function newTaskDialog() {
   const project = currentProject();
   const lastDest = localStorage.getItem("awf.dest:" + state.project) || (project ? `${project.root}/outbox` : "");
@@ -334,7 +350,8 @@ export function newTaskDialog() {
     fields: [
       objective,
       { name: "owner", el: label(t().dlg.ownerLabel, ownerPick, agentRow), value: pickOwner },
-      { name: "destination", el: label(t().dlg.destLabel, dest), value: () => dest.value.trim() },
+      { name: "destination", el: label(t().dlg.destLabel, shell ? h("div", { class: "dest-row" }, dest, pickButton(dest)) : dest),
+        value: () => dest.value.trim() },
       { name: "max_runs", el: label(t().dlg.maxRuns, runs), value: () => runs.value.trim() },
     ],
     submitText: t().act.create,
